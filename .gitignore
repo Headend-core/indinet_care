@@ -1,3 +1,10 @@
+# OS files
 Thumbs.db
 .DS_Store
+
+# Archives
 *.rar
+*.zip
+
+# AI handover notes (kept on this PC only, not pushed)
+ai_give.md

@@ -579,7 +579,7 @@
           <div class="scroll">
             <div class="hero">
               <header class="hero-top">
-                <span class="av">${initials(staffName(sess))}</span>
+                <span class="hero-logo"><img src="assets/img/mark.png" alt="Indinet" /></span>
                 <span class="hero-who"><small>${hello},</small><b>${esc(staffName(sess))}</b><em>${esc(sess.emp || "")} · Broadband</em></span>
                 ${themeBtn("ic-btn on-hero")}
                 <button class="ic-btn on-hero" data-act="notifs" aria-label="Notifications">${I.bell}<i class="dot"></i></button>
@@ -1145,6 +1145,7 @@
               <div class="quick">${[500, 1000, 2000, 5000].map((n) => `<button class="chip" data-q="${n}">+ ₹${n.toLocaleString("en-IN")}</button>`).join("")}</div>
               <p class="hint" id="err"></p>
               <button class="btn" id="pay"><span class="lbl">Pay Now</span></button>
+              <p class="pg-hint">${I.lock}Secure payment on Indinet Pay · UPI, Card, Net Banking, Wallets</p>
             </div>
             <h4 class="sec-h">Transaction History</h4>
             <div class="radios" role="radiogroup" aria-label="Show">
@@ -1161,7 +1162,7 @@
           ? list.map((t) => `
             <div class="card txn">
               <span class="tic ${t.status === "success" ? "t4" : "t5"}">${t.status === "success" ? I.check : I.x}</span>
-              <span><b>₹ ${money(t.amount)}</b><small>${stamp(t.at)}</small><small>${t.id}</small></span>
+              <span><b>₹ ${money(t.amount)}</b><small>${stamp(t.at)}</small><small>${t.id}${t.method ? ` · ${esc(t.method)}` : ""}</small></span>
               <em class="badge ${t.status === "success" ? "st-active" : "st-suspended"}">${t.status === "success" ? "Success" : "Fail"}</em>
             </div>`).join("")
           : `<p class="more-note">No ${show === "all" ? "" : show === "success" ? "successful " : "failed "}transactions</p>`;
@@ -1178,17 +1179,22 @@
         if (!(n >= 1 && n <= 100000)) return fail(amt, "Enter an amount between ₹1 and ₹1,00,000");
         err.textContent = "";
         amt.blur();
-        setLoading(btn, true);
-        await wait(1200);
-        setLoading(btn, false);
-        OFFICE.wallet = (parseFloat(OFFICE.wallet) + n).toFixed(2);
-        const txn = { id: "TXN" + String(Date.now()).slice(-10), amount: n, status: "success", at: new Date() };
-        D.txns.unshift(txn);
-        $("#bal", root).textContent = money(OFFICE.wallet);
-        amt.value = "";
-        draw();
-        successSheet("Payment successful", `₹ ${money(n)} added to your wallet.<br/>New balance: <b>₹ ${money(OFFICE.wallet)}</b><br/>Txn ID: ${txn.id}`);
-        toast("Payment successful (demo)", "success");
+        // Pay on the Indinet Pay gateway; the wallet is credited only after a successful payment
+        payOnline({
+          amount: n, purpose: "Wallet top up", payer: (state.session && state.session.emp) || "",
+          onPaid: (r) => {
+            OFFICE.wallet = (parseFloat(OFFICE.wallet) + n).toFixed(2);
+            D.txns.unshift({ id: r.txn, amount: n, status: "success", at: r.at, method: r.method });
+            return () => {
+              successSheet("Payment successful", `₹ ${money(n)} added to your wallet.<br/>New balance: <b>₹ ${money(OFFICE.wallet)}</b><br/>${esc(r.method)} · Txn ID ${r.txn}`);
+              toast("Payment successful (demo)", "success");
+            };
+          },
+          onFail: (r) => {
+            D.txns.unshift({ id: r.txn, amount: n, status: "fail", at: r.at, method: r.method });
+            return () => toast("Payment failed. Nothing was added to the wallet (demo)", "error");
+          },
+        });
       });
       $$("[data-show]", root).forEach((b) => b.addEventListener("click", () => {
         show = b.dataset.show;
@@ -1278,6 +1284,193 @@
       return root;
     },
 
+    /* ---- Indinet Pay: simulated payment gateway ----
+       Real app: create the order on the server → open the payment provider's checkout → verify the payment on the server.
+       Params: amount, purpose, order, payer, method ("upi" | "card" | "nb" | "wallet"), upiMode ("id" | "qr"),
+       onPaid(res) / onFail(res): called just before going back; each may return a function that runs once the app
+       screen is back (e.g. to show a success sheet). res = { ok, txn, method, amount, order, at }. */
+    payGateway({ amount = 0, purpose = "", order = "", payer = "", method: m0 = "upi", upiMode: u0 = "id", onPaid, onFail }) {
+      const BANKS = ["State Demo Bank", "Demo National Bank", "Demo City Bank", "Demo Co-op Bank", "Demo Gramin Bank", "Demo Union Bank"];
+      const WALLETS = ["Demo Wallet", "Demo Pay Wallet", "Demo Cash Wallet"];
+      const M = [["upi", I.bolt, "UPI", "UPI ID or QR code"], ["card", I.card, "Credit / Debit Card", "Visa, Mastercard, RuPay"],
+        ["nb", I.globe, "Net Banking", "All major banks"], ["wallet", I.wallet, "Wallets", "Pay with a wallet"]];
+      const BODY = {
+        upi: `
+          <div class="seg sm" role="radiogroup" aria-label="UPI option">
+            <button role="radio" data-upim="id">UPI ID</button><button role="radio" data-upim="qr">QR code</button>
+          </div>
+          <div id="upiId">
+            <label class="fl" id="wUpi"><small>UPI ID</small><input id="pgUpi" placeholder="name@bank" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+            <div class="pg-chips">${["@okdemo", "@ybldemo", "@paydemo"].map((a) => `<button class="chip" data-upi="${a}">${a}</button>`).join("")}</div>
+          </div>
+          <div id="upiQr" class="pg-qr">${qrSVG(order)}<b>₹ ${money(amount)}</b><small>Ask the customer to scan with any UPI app, then tap the button below</small></div>`,
+        card: `
+          <label class="fl" id="wCn"><small>Card number</small><input id="pgCn" inputmode="numeric" maxlength="19" value="4111 1111 1111 1111" autocomplete="off" /></label>
+          <div class="pg-2">
+            <label class="fl" id="wEx"><small>Expiry (MM/YY)</small><input id="pgEx" inputmode="numeric" maxlength="5" value="12/30" autocomplete="off" /></label>
+            <label class="fl" id="wCvv"><small>CVV</small><input id="pgCvv" type="password" inputmode="numeric" maxlength="3" placeholder="•••" autocomplete="off" /></label>
+          </div>
+          <label class="fl" id="wNm"><small>Name on card</small><input id="pgNm" maxlength="30" value="INDINET DEMO" autocomplete="off" /></label>
+          <small class="pg-mini">Demo test card is filled in. Enter any 3-digit CVV. The bank OTP is ${DEMO_OTP}.</small>`,
+        nb: `<div class="pg-chips">${BANKS.map((b) => `<button class="chip" data-bank="${b}">${b}</button>`).join("")}</div>`,
+        wallet: `<div class="pg-chips">${WALLETS.map((b) => `<button class="chip" data-wal="${b}">${b}</button>`).join("")}</div>`,
+      };
+      let method = M.some((x) => x[0] === m0) ? m0 : "upi", upiMode = u0 === "qr" ? "qr" : "id", outcome = "success", finished = false;
+      const pick = { bank: "", wal: "" };
+      const root = el(`
+        <section class="app pg" data-screen="pay-gateway">
+          <header class="top pg-top">
+            <button class="ic-btn" data-pg="cancel" aria-label="Cancel payment">${I.x}</button>
+            <span class="top-t pg-brand"><h2>Indinet <em>Pay</em></h2><small>${I.lock}Secure checkout · demo</small></span>
+            <span class="pg-timer" id="pgT" title="Time left to pay">10:00</span>
+          </header>
+          <div class="scroll pad">
+            <div class="card pg-merch">
+              <span class="pg-logo"><img src="assets/img/mark.png" alt="" /></span>
+              <span class="pg-info"><b>Indinet Broadband</b><small>${esc(purpose)}</small><small>Order ${esc(order)}${payer ? ` · ${esc(payer)}` : ""}</small></span>
+              <span class="pg-amt"><small>Amount</small><b>₹ ${money(amount)}</b></span>
+            </div>
+            <h4 class="sec-h">Choose a payment method</h4>
+            <div class="pg-methods">
+              ${M.map(([k, ic, l, d]) => `
+                <div class="card pg-m" data-m="${k}">
+                  <button class="pg-mh" data-pick="${k}" aria-expanded="false"><span class="tic t2">${ic}</span><span class="pg-mt"><b>${l}</b><small>${d}</small></span><i class="pg-radio"></i></button>
+                  <div class="pg-mb">${BODY[k]}</div>
+                </div>`).join("")}
+            </div>
+            <div class="pg-demo">
+              <span><b>Demo result</b><small>Pick what the bank answers</small></span>
+              <div class="seg sm" role="radiogroup" aria-label="Demo result">
+                <button role="radio" data-out="success">${I.check}Success</button><button role="radio" data-out="fail">${I.x}Failure</button>
+              </div>
+            </div>
+            <p class="hint err" id="pgErr"></p>
+            <p class="pg-note">${I.shield}<span>Simulated gateway. No money is charged and no details leave this phone.</span></p>
+          </div>
+          <div class="actbar"><button class="btn" id="pgPay"></button></div>
+          <div class="pg-res" id="pgRes" hidden></div>
+        </section>`);
+      const err = $("#pgErr", root), payBtn = $("#pgPay", root), res = $("#pgRes", root);
+      const radio = (attr, val) => $$(`[data-${attr}]`, root).forEach((b) => { const on = b.dataset[attr] === val; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+      const syncBtn = () => { payBtn.innerHTML = method === "upi" && upiMode === "qr" ? `${I.refresh}Customer has paid · Verify` : `${I.lock}Pay ₹ ${money(amount)}`; };
+      const setM = (k) => {
+        method = k; err.textContent = "";
+        $$(".pg-m", root).forEach((m) => { const on = m.dataset.m === k; m.classList.toggle("on", on); $(".pg-mh", m).setAttribute("aria-expanded", on); });
+        syncBtn();
+      };
+      const setUpi = (m) => { upiMode = m; radio("upim", m); $("#upiId", root).hidden = m !== "id"; $("#upiQr", root).hidden = m !== "qr"; err.textContent = ""; syncBtn(); };
+      $$("[data-pick]", root).forEach((b) => b.addEventListener("click", () => setM(b.dataset.pick)));
+      $$("[data-upim]", root).forEach((b) => b.addEventListener("click", () => setUpi(b.dataset.upim)));
+      $$("[data-out]", root).forEach((b) => b.addEventListener("click", () => { outcome = b.dataset.out; radio("out", outcome); }));
+      $$("[data-upi]", root).forEach((b) => b.addEventListener("click", () => { $("#pgUpi", root).value = "indinet.demo" + b.dataset.upi; err.textContent = ""; }));
+      const chips = (attr, key) => $$(`[data-${attr}]`, root).forEach((b) => b.addEventListener("click", () => {
+        $$(`[data-${attr}]`, root).forEach((x) => x.classList.toggle("on", x === b));
+        pick[key] = b.dataset[attr]; err.textContent = "";
+      }));
+      chips("bank", "bank"); chips("wal", "wal");
+      $("#pgCn", root).addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 "); });
+      $("#pgEx", root).addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 4); e.target.value = d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d; });
+      $("#pgCvv", root).addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, ""); });
+      setM(method); setUpi(upiMode); radio("out", outcome);
+
+      // 10-minute payment session
+      let secs = 600;
+      const timer = setInterval(() => {
+        if (!root.isConnected || finished) return clearInterval(timer);
+        secs -= 1;
+        $("#pgT", root).textContent = `${Math.floor(secs / 60)}:${p2(secs % 60)}`;
+        if (secs <= 60) $("#pgT", root).classList.add("low");
+        if (secs <= 0) { clearInterval(timer); fail("Payment session expired", "Time ran out before the payment was made."); }
+      }, 1000);
+
+      // Leave the gateway and hand the result to the screen that opened it
+      const leave = (r) => {
+        finished = true; clearInterval(timer);
+        const cb = r ? (r.ok ? onPaid : onFail) : null;
+        const after = cb ? cb(r) : null;
+        back();
+        setTimeout(() => { if (typeof after === "function") after(); }, 450);
+      };
+      const result = (ok, label) => ({ ok, txn: "INDP" + String(Date.now()).slice(-10), method: label, amount, order, at: new Date() });
+      function fail(title, why, label = "") {
+        const r = result(false, label);
+        res.hidden = false;
+        res.innerHTML = `<div class="fail-badge">${I.x}</div><b>${esc(title)}</b><small>${esc(why)}</small><small>Ref ${r.txn}</small>
+          <div class="pg-res-btns"><button class="btn" id="pgRetry">${I.refresh}Try again</button><button class="btn ghost" id="pgBack">Back to Indinet Care</button></div>`;
+        const retry = $("#pgRetry", res);
+        if (secs <= 0) retry.hidden = true;
+        retry.addEventListener("click", () => { res.hidden = true; res.innerHTML = ""; });
+        $("#pgBack", res).addEventListener("click", () => leave(r));
+      }
+      // Card: 3-D Secure bank OTP step
+      const bankOtp = () => new Promise((resolve) => {
+        res.hidden = false;
+        res.innerHTML = `
+          <div class="pg-bank">${I.shield}<b>Demo Bank · 3-D Secure</b></div>
+          <small>Enter the OTP sent to the card holder's phone for <b>₹ ${money(amount)}</b> to Indinet Broadband.</small>
+          <label class="field pg-otp" id="bkF"><input id="bkOtp" inputmode="numeric" maxlength="${OTP_LEN}" autocomplete="one-time-code" placeholder="${"•".repeat(OTP_LEN)}" aria-label="Bank OTP" /></label>
+          <small class="pg-mini">Demo OTP: <b>${DEMO_OTP}</b></small>
+          <p class="hint err center" id="bkErr"></p>
+          <div class="pg-res-btns"><button class="btn" id="bkGo">Submit</button><button class="btn ghost" id="bkX">Cancel</button></div>`;
+        const inp = $("#bkOtp", res);
+        inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(0, OTP_LEN); });
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") $("#bkGo", res).click(); });
+        setTimeout(() => inp.focus(), 100);
+        $("#bkX", res).addEventListener("click", () => { res.hidden = true; res.innerHTML = ""; resolve(false); });
+        $("#bkGo", res).addEventListener("click", () => {
+          if (inp.value !== DEMO_OTP) { shake($("#bkF", res)); $("#bkErr", res).textContent = `Incorrect OTP (demo OTP is ${DEMO_OTP})`; inp.value = ""; return; }
+          resolve(true);
+        });
+      });
+
+      $('[data-pg="cancel"]', root).addEventListener("click", () => openSheet(`
+        <div class="sheet-ic warn">${I.alert}</div>
+        <h3 class="center">Cancel payment?</h3>
+        <p class="sheet-p center">₹ ${money(amount)} for ${esc(purpose)} will not be paid.</p>
+        <div class="btn-row"><button class="btn ghost" data-x>Continue paying</button><button class="btn danger" id="pcYes">Cancel payment</button></div>`, (sh) => {
+        $("[data-x]", sh).addEventListener("click", closeSheet);
+        $("#pcYes", sh).addEventListener("click", () => { closeSheet(); finished = true; clearInterval(timer); setTimeout(() => { back(); toast("Payment cancelled", "error"); }, 280); });
+      }));
+
+      payBtn.addEventListener("click", async () => {
+        if (finished || payBtn.classList.contains("loading")) return;
+        const bad = (msg, box) => { err.textContent = msg; if (box) shake($(box, root)); };
+        let label;
+        if (method === "upi" && upiMode === "id") {
+          if (!/^[\w.-]{2,}@[a-z]{2,}$/i.test($("#pgUpi", root).value.trim())) return bad("Enter a valid UPI ID, e.g. name@bank", "#wUpi");
+          label = "UPI";
+        } else if (method === "upi") label = "UPI QR";
+        else if (method === "card") {
+          const cn = $("#pgCn", root).value.replace(/\s/g, ""), ex = $("#pgEx", root).value, [mm, yy] = ex.split("/").map(Number);
+          if (!/^\d{16}$/.test(cn)) return bad("Enter the 16-digit card number", "#wCn");
+          const now = new Date(), expOk = /^\d{2}\/\d{2}$/.test(ex) && mm >= 1 && mm <= 12 && (2000 + yy > now.getFullYear() || (2000 + yy === now.getFullYear() && mm >= now.getMonth() + 1));
+          if (!expOk) return bad("Enter a valid expiry date (MM/YY)", "#wEx");
+          if (!/^\d{3}$/.test($("#pgCvv", root).value)) return bad("Enter the 3-digit CVV", "#wCvv");
+          if ($("#pgNm", root).value.trim().length < 2) return bad("Enter the name on the card", "#wNm");
+          label = `Card •••• ${cn.slice(-4)}`;
+        } else if (method === "nb") {
+          if (!pick.bank) return bad("Select a bank");
+          label = `Net Banking · ${pick.bank}`;
+        } else {
+          if (!pick.wal) return bad("Select a wallet");
+          label = pick.wal;
+        }
+        err.textContent = "";
+        if (method === "card" && !(await bankOtp())) return;
+        res.hidden = false;
+        res.innerHTML = `<div class="loader-ring"></div><b>${method === "upi" && upiMode === "qr" ? "Checking payment status…" : `Processing ₹ ${money(amount)}…`}</b><small>Please don't close the app (demo)</small>`;
+        await wait(1600);
+        if (!root.isConnected || finished) return;
+        if (outcome === "fail") return fail("Payment failed", "The bank declined this payment (demo). No money was taken.", label);
+        const r = result(true, label);
+        res.innerHTML = `<div class="ok-badge">${I.checkBig}</div><b>Payment successful</b><small>₹ ${money(amount)} · ${esc(label)}</small><small>Transaction ID ${r.txn}</small><small class="pg-redir">Returning to Indinet Care…</small>`;
+        await wait(1500);
+        if (!root.isConnected || finished) return;
+        leave(r);
+      });
+      return root;
+    },
+
     /* ---- Staff profile (bound phone, appearance, logout) ---- */
     profile() {
       const sess = state.session || {};
@@ -1339,7 +1532,26 @@
      6. Sheets and flows shared by several screens
      ===================================================================== */
 
-  // Recharge a customer from the wallet (Package Renew / Purchase)
+  // Open the Indinet Pay gateway (see SCREENS.payGateway for the options)
+  function payOnline(opts) {
+    closeSheet();
+    const open = () => go("payGateway", Object.assign({ order: "INDO" + String(Date.now()).slice(-8) }, opts));
+    if (animating) setTimeout(open, 360); else open();
+  }
+  // A QR-looking pattern for the UPI QR option (decorative, not a real UPI QR code)
+  function qrSVG(seedText) {
+    const N = 25;
+    let h = 7;
+    for (const ch of String(seedText)) h = (h * 31 + ch.charCodeAt(0)) % 2147483647;
+    const rnd = () => ((h = (h * 48271) % 2147483647) / 2147483647);
+    const finder = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
+    const inFinder = (x, y) => (x < 8 && y < 8) || (x > N - 9 && y < 8) || (x < 8 && y > N - 9);
+    let cells = "";
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!inFinder(x, y) && rnd() < 0.48) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+    return `<svg class="qr" viewBox="-2 -2 ${N + 4} ${N + 4}" role="img" aria-label="UPI QR code (demo)"><rect x="-2" y="-2" width="${N + 4}" height="${N + 4}" fill="#fff"/><g fill="#0b1e6e">${finder(0, 0)}${finder(N - 7, 0)}${finder(0, N - 7)}${cells}</g></svg>`;
+  }
+
+  // Recharge a customer from the wallet or online (Package Renew / Purchase)
   function askRecharge(c, p, after, backAfter = false) {
     openSheet(`
       <h3>Confirm recharge</h3>
@@ -1347,11 +1559,34 @@
         <span><small>Customer</small><b>${esc(c.user)}</b></span>
         <span><small>Plan</small><b>${p.name}</b></span>
         <span><small>Speed / Validity</small><b>${p.speed} · ${p.days} days</b></span>
-        <span><small>Paid from wallet</small><b>₹ ${money(OFFICE.wallet)}</b></span>
+        <span><small>Wallet balance</small><b>₹ ${money(OFFICE.wallet)}</b></span>
         <span class="tot"><small>Amount</small><b>₹ ${p.price}</b></span>
       </div>
-      <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="payPlan">Pay ₹ ${p.price}</button></div>`, (sh) => {
+      <button class="btn" id="payPlan">${I.wallet}Pay ₹ ${p.price} from wallet</button>
+      <button class="btn ghost" id="payOn">${I.card}Pay online · UPI / Card / Net Banking</button>
+      <button class="btn ghost" data-x>Cancel</button>`, (sh) => {
       $("[data-x]", sh).addEventListener("click", closeSheet);
+      const apply = (fromWallet) => {
+        const from = Math.max(Date.now(), c.expiry.getTime());
+        if (fromWallet) OFFICE.wallet = (+OFFICE.wallet - p.price).toFixed(2);
+        Object.assign(c, { plan: p.name, planAt: new Date(), expiry: new Date(from + p.days * 864e5), lastPrice: p.price,
+          status: c.status === "new" ? "new" : "active", ott: true });
+        if (after) after();
+      };
+      const showOk = (paid) => {
+        successSheet("Recharge successful",
+          `${esc(c.user)} is now on <b>${p.name}</b> (₹ ${p.price}).<br/>Valid till ${dmy(c.expiry)} · Status: ${CUST_STATUS[c.status]}<br/>${paid}`,
+          "Done", () => { closeSheet(); if (backAfter) back(); },
+          `<button class="btn ghost" id="rcInv">View invoice</button>`);
+        $("#rcInv").addEventListener("click", () => openInvoice(c));
+        toast("Recharge successful (demo)", "success");
+      };
+      const online = () => payOnline({
+        amount: p.price, purpose: `Recharge ${p.name}`, payer: c.user,
+        onPaid: (r) => { apply(false); return () => showOk(`Paid online · ${esc(r.method)}<br/>Txn ID ${r.txn}`); },
+        onFail: () => () => toast("Payment failed. The plan was not recharged (demo)", "error"),
+      });
+      $("#payOn", sh).addEventListener("click", online);
       $("#payPlan", sh).addEventListener("click", async () => {
         if (+OFFICE.wallet < p.price) {
           openSheet(`
@@ -1359,8 +1594,10 @@
             <h3 class="center">Low wallet balance</h3>
             <p class="sheet-p center">You need ₹ ${money(p.price)} but the wallet has ₹ ${money(OFFICE.wallet)}.<br/>Top up the wallet, then recharge again.</p>
             <button class="btn" id="lwT">Top Up wallet</button>
+            <button class="btn ghost" id="lwO">${I.card}Pay ₹ ${p.price} online instead</button>
             <button class="btn ghost" data-x>Cancel</button>`, (s2) => {
             $("[data-x]", s2).addEventListener("click", closeSheet);
+            $("#lwO", s2).addEventListener("click", online);
             $("#lwT", s2).addEventListener("click", () => go("topup"));
           });
           return;
@@ -1369,17 +1606,8 @@
         showLoader("Processing recharge…");
         await wait(1100);
         hideLoader();
-        const from = Math.max(Date.now(), c.expiry.getTime());
-        OFFICE.wallet = (+OFFICE.wallet - p.price).toFixed(2);
-        Object.assign(c, { plan: p.name, planAt: new Date(), expiry: new Date(from + p.days * 864e5), lastPrice: p.price,
-          status: c.status === "new" ? "new" : "active", ott: true });
-        if (after) after();
-        successSheet("Recharge successful",
-          `${esc(c.user)} is now on <b>${p.name}</b> (₹ ${p.price}).<br/>Valid till ${dmy(c.expiry)} · Status: ${CUST_STATUS[c.status]}<br/>Wallet balance: ₹ ${money(OFFICE.wallet)}`,
-          "Done", () => { closeSheet(); if (backAfter) back(); },
-          `<button class="btn ghost" id="rcInv">View invoice</button>`);
-        $("#rcInv").addEventListener("click", () => openInvoice(c));
-        toast("Recharge successful (demo)", "success");
+        apply(true);
+        showOk(`Paid from wallet · Balance ₹ ${money(OFFICE.wallet)}`);
       });
     });
   }
@@ -1449,6 +1677,7 @@
         <p class="who" id="pWho" hidden></p>
         <label class="fl" id="pA"><small>Amount (₹) *</small><input id="pAmt" inputmode="decimal" maxlength="8" placeholder="0.00" /></label>
         <div class="seg sm" role="radiogroup" aria-label="Payment mode">${["Cash", "UPI", "Card", "Cheque"].map((m, i) => `<button role="radio" data-pm="${m}" class="${i ? "" : "on"}" aria-checked="${!i}">${m}</button>`).join("")}</div>
+        <p class="hint" id="pMode">Cash: record the payment now.</p>
         <p class="hint err" id="pErr"></p>
       </div>
       <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="pGo">Collect</button></div>`, (sh) => {
@@ -1464,16 +1693,31 @@
       $$("[data-pm]", sh).forEach((b) => b.addEventListener("click", () => {
         mode = b.dataset.pm;
         $$("[data-pm]", sh).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
+        const online = mode === "UPI" || mode === "Card";
+        $("#pMode", sh).textContent = online ? `${mode}: the customer pays on Indinet Pay${mode === "UPI" ? " (scan the QR code)" : ""}.` : `${mode}: record the payment now.`;
+        $("#pGo", sh).textContent = online ? "Continue to pay" : "Collect";
       }));
       $("[data-x]", sh).addEventListener("click", closeSheet);
       $("#pGo", sh).addEventListener("click", async () => {
         const c = find(), n = parseFloat(a.value), err = $("#pErr", sh);
         if (!c) { shake($("#pU", sh)); err.textContent = "Pick a customer user name from the list"; return; }
         if (!(n >= 1 && n <= 50000)) { shake($("#pA", sh)); err.textContent = "Enter an amount between ₹1 and ₹50,000"; return; }
+        const receipt = () => `Receipt RCPT${String(Date.now()).slice(-8)} sent by SMS to ${maskMobile(c.mobile)}.`;
+        if (mode === "UPI" || mode === "Card") {
+          payOnline({
+            amount: n, purpose: `Payment from ${c.user}`, payer: c.name, method: mode === "UPI" ? "upi" : "card", upiMode: "qr",
+            onPaid: (r) => {
+              c.balance = Math.max(0, +c.balance - n).toFixed(2);
+              return () => successSheet("Payment collected", `₹ ${money(n)} by ${esc(r.method)} from <b>${esc(c.user)}</b>.<br/>Txn ID ${r.txn}<br/>${receipt()}`);
+            },
+            onFail: () => () => toast("Payment failed. Nothing was collected (demo)", "error"),
+          });
+          return;
+        }
         closeSheet();
         showLoader("Recording payment…"); await wait(800); hideLoader();
         c.balance = Math.max(0, +c.balance - n).toFixed(2);
-        successSheet("Payment collected", `₹ ${money(n)} by ${mode} from <b>${esc(c.user)}</b>.<br/>Receipt RCPT${String(Date.now()).slice(-8)} sent by SMS to ${maskMobile(c.mobile)}.`);
+        successSheet("Payment collected", `₹ ${money(n)} by ${mode} from <b>${esc(c.user)}</b>.<br/>${receipt()}`);
       });
     });
   }

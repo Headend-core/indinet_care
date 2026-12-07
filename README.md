@@ -35,10 +35,15 @@ No Live TV and no personal broadband screens: this app is for staff only.
   - Reset Selfcare / Access, Change Number / Email, Update Location
   - Purchase, Add Payment, Add VAS Plan
   - MAC Reset, Documents, Add Item, Device Details
-- **Package Renew:** plans → confirm → paid from the wallet. If the wallet balance is too low, the app offers a Top Up.
+- **Package Renew:** plans → confirm → **pay from the wallet** or **pay online** (Indinet Pay). If the wallet balance is too low, the app offers Top Up or paying online.
+- **Indinet Pay (simulated payment gateway):**
+  - UPI (UPI ID or QR code), Card (test card + bank OTP `1111`), Net Banking, Wallets.
+  - A 10-minute session timer and cancel.
+  - A demo **Success / Failure** switch to show both results.
+  - Used by Wallet Top Up, Recharge → Pay online, and Collect Payment (UPI/Card).
 - **Other screens:**
   - Invoice (with GST)
-  - Wallet Top Up and Transaction History
+  - Wallet Top Up through Indinet Pay, and Transaction History (with the payment method)
   - OTT Commission by date range
   - Subscriber Report
   - Collect Payment
