@@ -92,47 +92,62 @@
 
   // GET /cases — complaints / requests raised for the area
   const CATS = ["Change Request", "Corporate Leased Line", "No Internet", "Slow Speed", "Router Issue", "Shifting Request"];
-  const FIELD = [["Tushar Mondal", "9000011122"], ["Naba Kumar Saha", "9000033344"]];
+  // GET /staff — Indinet staff a case can be assigned to (the logged-in staff member is added by the app as "Me")
+  // Teams decide who a case can be handed to (see SCREENS.caseEdit):
+  //   staff can assign a case only to members of their own team; Customer Support can assign to anyone.
+  const TEAMS = ["Field Team", "Customer Support", "Network Team", "Billing Team"];
+  const SUPPORT_TEAM = "Customer Support";
+  // GET /staff — people a case can be assigned to
+  const STAFF = [
+    { emp: "IND2041", name: "Tushar Mondal", mobile: "9000011122", role: "Field Technician", team: "Field Team" },
+    { emp: "IND2057", name: "Naba Kumar Saha", mobile: "9000033344", role: "Field Technician", team: "Field Team" },
+    { emp: "IND2063", name: "Ritika Das", mobile: "9000055566", role: "Support Executive", team: "Customer Support" },
+    { emp: "IND2069", name: "Priya Sen", mobile: "9000066677", role: "Support Executive", team: "Customer Support" },
+    { emp: "IND2078", name: "Sujoy Halder", mobile: "9000077788", role: "Network Engineer", team: "Network Team" },
+    { emp: "IND2081", name: "Arindam Bose", mobile: "9000088899", role: "NOC Engineer", team: "Network Team" },
+    { emp: "IND2085", name: "Amit Ghosh", mobile: "9000099900", role: "Billing Executive", team: "Billing Team" },
+  ];
+  // Each case keeps an activity log: remarks plus automatic entries for status / assignment changes
+  // log item: { kind: "created" | "remark" | "status" | "assign", text, by, at }
+  const NOTES = {
+    wip: ["Called the customer, issue confirmed.", "Technician visiting today between 2–4 PM."],
+    done: ["Replaced the patch cord at the customer end.", "Customer confirmed the service is working. Closing the case."],
+  };
   const cases = Array.from({ length: 10 }, (_, k) => {
     const c = customers[(k * 5 + 1) % customers.length];
     const assigned = k % 4 !== 3;
     const status = !assigned ? "open" : k % 3 === 2 ? "done" : k % 3 === 1 ? "wip" : "open";
-    const [an, am] = FIELD[k % 2];
+    const s = STAFF[k % 2];
+    const at = new Date(Date.now() - (k * 3 + r() * 2) * DAY - 4e7);
+    const t = (h) => new Date(at.getTime() + h * 36e5);
+    const log = [{ kind: "created", text: "Case created", by: "Customer care", at }];
+    if (assigned) log.push({ kind: "assign", text: `Assigned to ${s.name}`, by: "NOC Desk", at: t(1) });
+    if (status !== "open") {
+      log.push({ kind: "status", text: "Status changed: Open → Work In Progress", by: s.name, at: t(3) });
+      log.push({ kind: "remark", text: NOTES.wip[k % 2], by: s.name, at: t(4) });
+    }
+    if (status === "done") {
+      log.push({ kind: "remark", text: NOTES.done[k % 2], by: s.name, at: t(20) });
+      log.push({ kind: "status", text: "Status changed: Work In Progress → Completed", by: s.name, at: t(21) });
+    }
     return {
       id: "TKT45" + digits(5), cust: c.name, user: c.user, cat: CATS[k % CATS.length], status,
-      assigned, mine: assigned && k % 2 === 0, to: assigned ? `${an} - ${am}` : "",
-      at: new Date(Date.now() - (k * 3 + r() * 2) * DAY - 4e7),
+      assigned, mine: assigned && k % 2 === 0, to: assigned ? `${s.name} - ${s.mobile}` : "", toEmp: assigned ? s.emp : "",
+      at, log,
     };
-  });
-
-  // GET /wallet/transactions — wallet top ups
-  const txns = [
-    { id: "TXN" + digits(10), amount: 2000, status: "success", at: new Date(Date.now() - 2 * DAY - 3e6) },
-    { id: "TXN" + digits(10), amount: 1500, status: "fail", at: new Date(Date.now() - 8 * DAY - 9e6) },
-    { id: "TXN" + digits(10), amount: 5000, status: "success", at: new Date(Date.now() - 19 * DAY - 2e6) },
-  ];
-
-  // GET /commission?from&to — OTT commission entries
-  let wallet = 4200;
-  const commission = Array.from({ length: 12 }, (_, k) => {
-    const total = [699, 899, 499, 1099, 2499, 699][k % 6] * (1 + (k % 3));
-    const amount = k % 5 === 4 ? 0 : +(total * 0.05).toFixed(1);
-    const opening = wallet;
-    wallet = +(wallet - total * 0.4 + amount).toFixed(1);
-    return { at: new Date(Date.now() - (k * 4 + 1) * DAY - k * 3e6), type: k % 2 ? "OTT Renewal" : "OTT Activation", total, amount, opening, closing: wallet };
   });
 
   // GET /notifications
   const notifications = [
-    { t: "3 customers expire today", d: "Renew them from Expiring soon on Home.", at: new Date(Date.now() - 36e5), ic: "calendar" },
+    { t: "3 customers expire today", d: "See Expiring in 7 days in Reports.", at: new Date(Date.now() - 36e5), ic: "calendar" },
     { t: "New case assigned", d: "A Slow Speed case was assigned to you.", at: new Date(Date.now() - 5 * 36e5), ic: "ticket" },
-    { t: "Wallet top up successful", d: "₹ 2,000.00 was added to your wallet.", at: new Date(Date.now() - 2 * DAY), ic: "wallet" },
+    { t: "Case completed", d: "Ritika Das closed a Billing Problem case.", at: new Date(Date.now() - 2 * DAY), ic: "ticket" },
   ];
 
   window.INDINET_DATA = {
     PLANS, CUST_STATUS, CASE_STATUS, CASE_REASONS, VAS, ITEMS,
-    office: { name: "INDINET BROADBAND - KOLKATA ZONE 1", email: "kolkata.zone1@example.com", wallet: "3568.97",
+    office: { name: "INDINET BROADBAND - KOLKATA ZONE 1", email: "kolkata.zone1@example.com",
       counts: { active: 200, inactive: 1, online: 196, expired: 150, customers: 352 } },
-    customers, cases, txns, commission, notifications,
+    customers, cases, notifications, STAFF, TEAMS, SUPPORT_TEAM,
   };
 })();

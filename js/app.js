@@ -1,15 +1,15 @@
 /* =====================================================================
    Indinet Care – staff app (front-end demo only)
-   No backend: login, OTP, payments and edits are simulated in the browser.
+   No backend: login, OTP and edits are simulated in the browser.
    Map (top to bottom):
      1. Demo settings (OTP, demo number) + icons
      2. Staff registry (Employee ID ⇄ phone binding, localStorage)
      3. Helpers (DOM, format, toast, loader, sheet, theme)
      4. Router (stack mirrored into browser history)
-     5. SCREENS: login, signup, otp, dash, cases, newCase, customers,
-        createCustomer, custDetail, renew, plans, topup, commission,
-        report, profile
-     6. Sheets: menu, notifications, case, invoice, payment, account actions
+     5. SCREENS: login, signup, otp, dash, cases, caseEdit, newCase, customers,
+        createCustomer, custDetail, device, plans, report, profile
+        (no recharge, wallet, payment or commission anywhere: staff cannot take money)
+     6. Sheets: notifications, case, invoice, account actions
      7. Boot (splash → saved session or login)
    ===================================================================== */
 (function () {
@@ -75,6 +75,12 @@
     x: s('<path d="M6 6l12 12M18 6L6 18"/>'),
     edit: s('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
     trend: s('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+    ping: s('<path d="M5 12a7 7 0 0 1 7-7M8.5 12A3.5 3.5 0 0 1 12 8.5"/><circle cx="12" cy="12" r="1.5"/><path d="M19 12a7 7 0 0 1-7 7M15.5 12a3.5 3.5 0 0 1-3.5 3.5"/>'),
+    cpu: s('<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>'),
+    temp: s('<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 10v7"/>'),
+    clock: s('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    down: s('<path d="M12 4v14M6 12l6 6 6-6"/>'),
+    up: s('<path d="M12 20V6M6 12l6-6 6 6"/>'),
   };
   const LOGO = "assets/img/logo.png";
 
@@ -296,16 +302,17 @@
     </header>`;
 
   function navHTML(tab) {
-    const B = [["home", I.home, "Home"], ["case", I.ticket, "Case Creation"], ["customer", I.userPlus, "New Customer"], ["menu", I.menu, "Menu"]];
+    const B = [["home", I.home, "Home"], ["cases", I.ticket, "Case Management"], ["profile", I.user, "Profile"]];
     return `<nav class="nav">${B.map(([k, ic, l]) => `<button class="${k === tab ? "on" : ""}" data-nav="${k}" aria-label="${l}"${k === tab ? ' aria-current="page"' : ""}>${ic}<span>${l}</span></button>`).join("")}</nav>`;
   }
   function bindNav(root, tab) {
     $$("[data-nav]", root).forEach((b) => b.addEventListener("click", () => {
       const t = b.dataset.nav;
-      if (t === "menu") return openMenu();
       if (t === tab) { const sc = $(".scroll", root); if (sc) sc.scrollTo({ top: 0, behavior: "smooth" }); return; }
       if (t === "home") return goHome();
-      go(t === "case" ? "newCase" : "createCustomer");
+      // from the home screen push the tab; from another tab swap it, so Back always returns to Home
+      if (stack.length > 1 && (tab === "cases" || tab === "profile")) { stack.pop(); history.replaceState({ depth: stack.length }, ""); stack.push({ name: t, params: {} }); render("fwd"); return; }
+      go(t);
     }));
   }
   function goHome() {
@@ -319,6 +326,68 @@
     return D.customers.filter((c) => (c.status === "active" || c.status === "new") && c.expiry.getTime() >= now && c.expiry.getTime() < now + days * 864e5);
   };
   const findCust = (id) => D.customers.find((c) => c.id === id) || D.customers[0];
+  // The logged-in staff member, shaped like D.STAFF entries
+  const meStaff = () => { const s = state.session || {}; return { emp: s.emp || DEMO_EMP, name: staffName(s), mobile: s.mobile || DEMO_MOBILE, role: "You", team: myTeam() }; };
+  // The logged-in staff member's team. Real app: comes from the staff record on the server.
+  // Demo: everyone starts in the Field Team; Profile has a demo switch to try other teams.
+  const DEFAULT_TEAM = "Field Team";
+  const myTeam = () => (state.session && state.session.team) || DEFAULT_TEAM;
+  // Assignment rule (user, 2026-12-07): Customer Support can assign a case to anyone;
+  // everyone else can assign only within their own team.
+  const canAssignTo = (s) => !!s && (myTeam() === D.SUPPORT_TEAM || s.team === myTeam());
+  // Customer's router / ONT: read-only telemetry, generated once per customer (all fictional).
+  // Real app: GET /customers/:id/device (TR-069 / ACS data). Staff can only view it, never change it.
+  function devOf(c) {
+    if (c.dev) return c.dev;
+    let h = c.id * 9973 + 17;
+    const r = () => ((h = (h * 16807) % 2147483647) / 2147483647);
+    const pick = (a) => a[Math.floor(r() * a.length)];
+    const hex = () => Math.floor(r() * 256).toString(16).padStart(2, "0").toUpperCase();
+    const on = !!c.online;
+    const MODELS = [["INDINET-AX3000", "XPON ONT + Wi-Fi 6 router (AX3000)"], ["INDINET-ONT-200", "XPON ONT + Wi-Fi 5 router (AC1200)"], ["INDINET-ONT-110", "GPON ONT + Wi-Fi 4 router (N300)"]];
+    const [model, kind] = pick(MODELS);
+    const ssid = `Indinet_${c.user.split(/[_.-]/)[0].replace(/^./, (x) => x.toUpperCase())}`;
+    const HOSTS = [["Living-Room-TV", "5G"], ["Android-Phone", "5G"], ["iPhone", "5G"], ["Work-Laptop", "2G"], ["Smart-Speaker", "2G"],
+      ["Set-top-Box", "LAN"], ["Desktop-PC", "LAN"], ["Tablet", "5G"], ["Printer", "2G"], ["CCTV-Camera", "2G"]];
+    const n = 3 + Math.floor(r() * 6);
+    const clients = HOSTS.slice(0, n).map(([host, band], j) => {
+      const act = on && (j < 2 || r() < 0.6);
+      return { host, band, on: act, ip: act ? `192.168.1.${10 + j * 3}` : "—", mac: `3C:${hex()}:${hex()}:${hex()}:${hex()}:${hex()}`,
+        rssi: band === "LAN" ? null : -(38 + Math.floor(r() * 42)), down: act ? Math.round(80 + r() * 2400) : 0, up: act ? Math.round(10 + r() * 400) : 0,
+        rate: band === "LAN" ? "1 Gbps" : band === "5G" ? pick(["866 Mbps", "1201 Mbps", "433 Mbps"]) : pick(["144 Mbps", "72 Mbps", "300 Mbps"]) };
+    });
+    const rx = -(16.5 + r() * 10), plan = PLANS.find((p) => p.name === c.plan);
+    const cap = plan ? parseInt(plan.speed, 10) * (plan.speed.includes("Gbps") ? 1000 : 1) : 50;
+    const usage7 = Array.from({ length: 7 }, () => [+(0.6 + r() * 6).toFixed(1), +(0.1 + r() * 0.9).toFixed(1)]);
+    const weak = rx < -25;
+    c.dev = {
+      model, kind, brand: "Indinet Fiber", serial: `INF${model.replace(/\D/g, "").slice(0, 4)}${String(c.mobile).slice(-6)}`,
+      fw: `V3.${1 + Math.floor(r() * 3)}.${10 + Math.floor(r() * 30)}`, hw: `HW ${pick(["v1.2", "v2.0", "v2.1"])}`,
+      mac: `0C:5A:C4:${hex()}:${hex()}:${hex()}`, on, clients,
+      wanIp: on ? `100.64.${Math.floor(r() * 250)}.${2 + Math.floor(r() * 250)}` : "—", gateway: "100.64.0.1", dns: "103.21.58.10 · 8.8.8.8",
+      wanName: "1_TR069_INTERNET_R_VID_100", wanType: pick(["PPPoE", "IPoE"]), vlan: 100, lanIp: "192.168.1.1", dhcp: "192.168.1.2 – 192.168.1.254",
+      tx: +(1.6 + r() * 1.1).toFixed(2), rx: +rx.toFixed(2),
+      temp: 41 + Math.floor(r() * 18), cpu: on ? 6 + Math.floor(r() * 55) : 0, mem: 28 + Math.floor(r() * 48),
+      down: on ? Math.round(cap * (0.05 + r() * 0.5)) : 0, up: on ? Math.round(cap * (0.02 + r() * 0.2)) : 0, cap,
+      bootAt: Date.now() - (0.3 + r() * 24) * 864e5, lastSeen: Date.now() - (1.5 + r() * 40) * 36e5,
+      installedAt: c.activated, syncedAt: Date.now(),
+      drops24: weak ? 4 + Math.floor(r() * 6) : Math.floor(r() * 2), reboots24: weak ? 1 + Math.floor(r() * 3) : Math.floor(r() * 1.4),
+      latency: weak ? 28 + Math.floor(r() * 30) : 3 + Math.floor(r() * 9), loss: weak ? +(2 + r() * 6).toFixed(1) : +(r() * 0.4).toFixed(1),
+      usage7, sent: +(usage7.reduce((a, x) => a + x[1], 0) * 4.2).toFixed(1), recv: +(usage7.reduce((a, x) => a + x[0], 0) * 4.2).toFixed(1),
+      wifi: [
+        { band: "2.4 GHz", ssid, on: true, ch: pick([1, 6, 11]), width: "20/40 MHz", sec: "WPA2-PSK", power: "100%", n: clients.filter((x) => x.on && x.band === "2G").length },
+        { band: "5 GHz", ssid: `${ssid}_5G`, on: true, ch: pick([36, 44, 149, 157]), width: "80 MHz", sec: model.includes("AX") ? "WPA2/WPA3" : "WPA2-PSK", power: "100%", n: clients.filter((x) => x.on && x.band === "5G").length },
+        { band: "Guest", ssid: `${ssid}_Guest`, on: false, ch: "—", width: "—", sec: "WPA2-PSK", power: "—", n: 0 },
+      ],
+      lan: [1, 2, 3, 4].map((k) => { const used = clients.filter((x) => x.band === "LAN" && x.on).length >= k; return { port: k, up: on && used, speed: used ? "1000 Mbps · Full duplex" : "—" }; }),
+      macResets: [],
+    };
+    return c.dev;
+  }
+  // Fibre Rx power bands: Excellent above -20 dBm, Good -20 to -25, Weak below -25 (or no signal when offline)
+  const rxBand = (rx, on = true) => !on ? ["No signal", "bad"] : rx > -20 ? ["Excellent", "ok"] : rx >= -25 ? ["Good", "mid"] : ["Weak", "bad"];
+  const dur = (ms) => { const m = Math.floor(ms / 6e4), d = Math.floor(m / 1440), hh = Math.floor((m % 1440) / 60); return d ? `${d}d ${hh}h` : hh ? `${hh}h ${m % 60}m` : `${m % 60}m`; };
+  const caseRemarks = (c) => (c.log || []).filter((e) => e.kind === "remark");
 
   // Numeric inputs
   const digitsOnly = (inp, max) => inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(0, max); });
@@ -569,9 +638,8 @@
     dash() {
       const sess = state.session || {};
       const C = OFFICE.counts;
-      const CMP = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"]];
-      const RANGES = { day: 1, week: 7, month: 30 };
-      let cst = "open", range = "month";
+      const CMP = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"]];   // red / yellow / green
+      let cst = "open";
       const h = new Date().getHours();
       const hello = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
       const root = el(`
@@ -585,56 +653,64 @@
                 <button class="ic-btn on-hero" data-act="notifs" aria-label="Notifications">${I.bell}<i class="dot"></i></button>
                 <button class="ic-btn on-hero" data-act="logout" aria-label="Logout">${I.logout}</button>
               </header>
-              <div class="hero-pills">
-                <button class="pill gold" data-go="topup">${I.wallet}₹ <span id="wal">${money(OFFICE.wallet)}</span></button>
-                <span class="pill glass">${I.pin}${esc(OFFICE.name.replace("INDINET BROADBAND - ", ""))}</span>
-              </div>
-              <button class="search-btn" data-go="search">${I.search}<span>Search 'Username'</span></button>
             </div>
             <div class="stats">
               ${[["active", "Active", C.active], ["inactive", "Inactive", C.inactive], ["online", "Online", C.online], ["expired", "Expired", C.expired]]
                 .map(([k, l, n]) => `<button class="stat s-${k}" data-view="${k}"><b>${n}</b><span>${l}</span></button>`).join("")}
             </div>
-            <div class="mid">
-              <div class="card ring-card">
+            <!-- Complaints: glowing ring (colour of the picked status) + Open / WIP / Completed buttons -->
+            <div class="card cmp-card st-${cst}" id="cmpCard">
+              <div class="cmp-left">
                 <small>Complaints</small>
-                <button class="ring r-cmp" data-go="cmp" aria-label="Open the selected complaints"><b id="cmpN"></b><i id="cmpL"></i></button>
-                <div class="mini-seg" role="radiogroup" aria-label="Complaint status">
-                  ${CMP.map(([k, l]) => `<button role="radio" data-cst="${k}" class="${k === cst ? "on" : ""}" aria-checked="${k === cst}">${l}</button>`).join("")}
-                </div>
+                <button class="cmp-ring" data-go="cmp" aria-label="Open the selected complaints"><span class="cmp-face" id="cmpF"><b id="cmpN"></b><i id="cmpL"></i></span></button>
               </div>
-              <div class="card ring-card">
-                <small>Expiring soon</small>
-                <button class="ring r-exp" data-go="renewal" aria-label="Customers expiring soon"><b id="expN"></b><i>Customers</i></button>
-                <div class="mini-seg" role="radiogroup" aria-label="Expiring within">
-                  ${Object.keys(RANGES).map((k) => `<button role="radio" data-range="${k}" class="${k === range ? "on" : ""}" aria-checked="${k === range}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}
-                </div>
+              <div class="cmp-btns" role="radiogroup" aria-label="Complaint status">
+                <i class="cmp-ind" id="cmpInd" aria-hidden="true"></i>
+                ${CMP.map(([k, l]) => `<button role="radio" data-cst="${k}" class="cb-${k}${k === cst ? " on" : ""}" aria-checked="${k === cst}"><span>${l}</span><b>${D.cases.filter((c) => c.status === k).length}</b></button>`).join("")}
               </div>
             </div>
             <h4 class="sec-h">Quick actions</h4>
             <div class="tiles">
-              <button class="tile t1" data-go="topup"><span class="tic">${I.wallet}</span><b>Top Up</b><small>Wallet ₹ <span class="walS">${money(OFFICE.wallet)}</span></small></button>
-              <button class="tile t2" data-go="payment"><span class="tic">${I.rupee}</span><b>Payment</b><small>Collect from customers</small></button>
-              <button class="tile t3" data-go="commission"><span class="tic">${I.card}</span><b>OTT Commission</b><small>Your earnings</small></button>
-              <button class="tile t4" data-go="report"><span class="tic">${I.chart}</span><b>Report</b><small>Business summary</small></button>
-            </div>
-            <div class="row-links">
-              <button class="card row-link" data-go="cases"><span class="tic t2">${I.ticket}</span><span><b>Case Management</b><small>${D.cases.filter((c) => c.status !== "done").length} open or in progress</small></span>${I.chev}</button>
-              <button class="card row-link" data-go="customers"><span class="tic t1">${I.users}</span><span><b>All Customers</b><small>${OFFICE.counts.customers} in your area</small></span>${I.chev}</button>
+              <button class="tile t2" data-go="newCase"><span class="tic">${I.ticket}</span><b>Case Creation</b><small>Log a complaint or request</small></button>
+              <button class="tile t1" data-go="createCustomer"><span class="tic">${I.userPlus}</span><b>New Customer</b><small>Create a customer account</small></button>
+              <button class="tile t3" data-go="customers"><span class="tic">${I.users}</span><b>All Customers</b><small>${OFFICE.counts.customers} in your area</small></button>
+              <button class="tile t4" data-go="report"><span class="tic">${I.chart}</span><b>Reports</b><small>Business summary</small></button>
             </div>
           </div>
           ${navHTML("home")}
         </section>`);
-      const drawExp = () => { $("#expN", root).textContent = expiring(RANGES[range]).length; };
-      const drawCmp = () => {
-        $("#cmpN", root).textContent = D.cases.filter((c) => c.status === cst).length;
-        $("#cmpL", root).textContent = { open: "Open", wip: "In Progress", done: "Completed" }[cst];
+      // Switching status (all animated, ~0.8 s):
+      //  - the ring makes one smooth turn while its colour fades to the new status colour (red / yellow / green)
+      //  - the number + label flip over (like a card turning) and come back with the new values
+      //  - a coloured highlight slides from the old button to the new one, and the tapped button gives a small bounce
+      let first = true, flipT = 0;
+      const moveInd = () => {
+        const btn = $(`[data-cst="${cst}"]`, root), ind = $("#cmpInd", root);
+        ind.style.transform = `translateY(${btn.offsetTop}px)`;
+        ind.style.height = `${btn.offsetHeight}px`;
       };
-      $$("[data-range]", root).forEach((b) => b.addEventListener("click", () => {
-        range = b.dataset.range;
-        $$("[data-range]", root).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
-        drawExp();
-      }));
+      const drawCmp = () => {
+        const n = D.cases.filter((c) => c.status === cst).length;
+        const label = { open: "Open", wip: "In Progress", done: "Completed" }[cst];
+        const nEl = $("#cmpN", root), lEl = $("#cmpL", root), face = $("#cmpF", root), ring = $(".cmp-ring", root);
+        $("#cmpCard", root).className = `card cmp-card st-${cst}`;
+        const still = first || matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (still) {
+          nEl.textContent = n; lEl.textContent = label; first = false;
+          requestAnimationFrame(() => { moveInd(); requestAnimationFrame(() => $("#cmpInd", root).classList.add("ready")); });
+          return;
+        }
+        moveInd();
+        ring.classList.remove("spin"); void ring.offsetWidth; ring.classList.add("spin");
+        const btn = $(`[data-cst="${cst}"]`, root);
+        btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop");
+        face.classList.remove("flip-in"); face.classList.add("flip-out");
+        clearTimeout(flipT);
+        flipT = setTimeout(() => {   // halfway through the turn: show the new values and flip back in
+          nEl.textContent = n; lEl.textContent = label;
+          face.classList.remove("flip-out"); void face.offsetWidth; face.classList.add("flip-in");
+        }, 260);
+      };
       $$("[data-cst]", root).forEach((b) => b.addEventListener("click", () => {
         cst = b.dataset.cst;
         $$("[data-cst]", root).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
@@ -643,24 +719,24 @@
       $$("[data-view]", root).forEach((b) => b.addEventListener("click", () => go("customers", { view: b.dataset.view })));
       $$("[data-go]", root).forEach((b) => b.addEventListener("click", () => {
         const g = b.dataset.go;
-        if (g === "topup") go("topup");
-        else if (g === "search") go("customers", { focus: true });
+        if (g === "search") go("customers", { focus: true });
         else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : "all", status: cst === "open" ? "open" : "" });
-        else if (g === "renewal") go("customers", { view: "renewal", days: RANGES[range] });
-        else if (g === "commission") go("commission");
         else if (g === "report") go("report");
-        else if (g === "payment") openCollectPayment();
+        else if (g === "newCase") go("newCase");
+        else if (g === "createCustomer") go("createCustomer");
         else if (g === "cases") go("cases");
         else if (g === "customers") go("customers");
       }));
       bindNav(root, "home");
-      drawCmp(); drawExp();
+      drawCmp();
       return root;
     },
 
     /* ---- Case Management: Work in Progress / Unassigned / Completed / All ---- */
-    cases({ tab = "wip", status = "" } = {}) {
-      let mine = false;
+    cases({ tab = "wip", status = "", mine = false } = {}) {
+      // Remember tab / filters in this screen's stack entry, so Back from Edit Case returns to the same view
+      const here = stack[stack.length - 1];
+      const remember = () => { here.params = { tab, status, mine }; };
       const TABS = [["wip", "Work in Progress"], ["unassigned", "Unassigned"], ["completed", "Completed"], ["all", "All"]];
       const root = el(`
         <section class="app" data-screen="cases">
@@ -669,35 +745,37 @@
             ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
           </div>
           <div class="casebar">
-            <label class="check"><input type="checkbox" id="mine" /><span>My Case</span></label>
+            <label class="check"><input type="checkbox" id="mine" ${mine ? "checked" : ""} /><span>My Case</span></label>
             <button class="chip" id="stChip" ${status ? "" : "hidden"} aria-label="Remove status filter">Status: ${CASE_STATUS[status] || ""} ${I.x}</button>
             <span class="count" id="cnt"></span>
           </div>
           <div class="scroll"><div class="list" id="list"></div></div>
           <div class="dial" id="dial" hidden><button data-dial="case">${I.ticket}<span>New Case</span>${I.chev}</button></div>
           <button class="fab" id="fab" aria-label="More actions" aria-expanded="false">${I.plus}</button>
-          ${navHTML("")}
+          ${navHTML("cases")}
         </section>`);
       const inTab = (c) => (!status || c.status === status) &&
         (tab === "all" || (tab === "wip" ? c.status === "wip" : tab === "unassigned" ? !c.assigned : c.status === "done"));
       $("#stChip", root).addEventListener("click", (e) => { status = ""; e.currentTarget.hidden = true; draw(); });
       const draw = () => {
+        remember();
         const list = D.cases.filter((c) => inTab(c) && (!mine || c.mine));
         $("#cnt", root).textContent = `${list.length} case${list.length === 1 ? "" : "s"}`;
         $("#list", root).innerHTML = list.length
           ? list.map((c) => `
             <div class="card case">
-              <div class="case-h"><b>${c.id}</b><span class="cs cs-${c.status}">${CASE_STATUS[c.status]}</span><button class="ic-btn sm" data-case="${c.id}" aria-label="View case ${c.id}">${I.eye}</button></div>
+              <div class="case-h"><b>${c.id}</b><span class="cs cs-${c.status}">${CASE_STATUS[c.status]}</span><button class="ic-btn sm" data-case="${c.id}" aria-label="View case ${c.id}">${I.eye}</button><button class="ic-btn sm" data-edit="${c.id}" aria-label="Edit case ${c.id}">${I.edit}</button></div>
               <div class="case-g">
                 <span>${I.user}${esc(c.cust)}</span>
                 <span>${I.calendar}${stamp(c.at)}</span>
                 <span>${I.wifi}${esc(c.user)}<button class="copy" data-copy="${esc(c.user)}" aria-label="Copy user name">${I.copy}</button></span>
                 <span>${I.users}${c.assigned ? esc(c.to) : "Not assigned"}</span>
-                <span class="full">${I.alert}${esc(c.cat)}</span>
+                <span class="full">${I.alert}${esc(c.cat)}<em class="rm-count">${I.doc}${caseRemarks(c).length}</em></span>
               </div>
             </div>`).join("")
           : `<div class="empty">${I.ticket}<b>No case found</b><p>Try another tab${mine ? " or untick My Case" : ""}.</p></div>`;
         $$("[data-case]", root).forEach((b) => b.addEventListener("click", () => openCaseSheet(D.cases.find((c) => c.id === b.dataset.case), draw)));
+        $$("[data-edit]", root).forEach((b) => b.addEventListener("click", () => go("caseEdit", { id: b.dataset.edit })));
         $$("[data-copy]", root).forEach((b) => b.addEventListener("click", () => {
           try { navigator.clipboard.writeText(b.dataset.copy); } catch (e) { /* blocked: still confirm */ }
           toast(`Copied ${b.dataset.copy}`);
@@ -713,7 +791,7 @@
       const toggleDial = (open) => { dial.hidden = !open; fab.classList.toggle("open", open); fab.setAttribute("aria-expanded", open); };
       fab.addEventListener("click", () => toggleDial(dial.hidden));
       $('[data-dial="case"]', root).addEventListener("click", () => { toggleDial(false); go("newCase"); });
-      bindNav(root, "");
+      bindNav(root, "cases");
       draw();
       return root;
     },
@@ -798,7 +876,8 @@
         setLoading(btn, false);
         const id = "TKT45" + String(Date.now()).slice(-5);
         D.cases.unshift({ id, cust: c.name, user: c.user, cat: sub ? `${rsn} · ${sub}` : rsn, status: "open", assigned: false, mine: false, to: "",
-          at: new Date(), type, reason: rsn, sub, remarks: rem, mobile: mob, email: mail });
+          at: new Date(), type, reason: rsn, sub, remarks: rem, mobile: mob, email: mail, toEmp: "",
+          log: [{ kind: "created", text: "Case created", by: meStaff().name, at: new Date() }, { kind: "remark", text: rem, by: meStaff().name, at: new Date() }] });
         if (stack.length > 1 && stack[stack.length - 2].name === "cases") stack[stack.length - 2].params = { tab: "unassigned" };
         successSheet("Case created", `Case <b>${id}</b> for ${esc(c.user)} is now <b>Open</b> and waiting in <b>Unassigned</b>.`, "Done", () => { closeSheet(); back(); },
           `<button class="btn ghost" id="seeCases">View cases</button>`);
@@ -808,7 +887,130 @@
       return root;
     },
 
-    /* ---- Customer list: All / Active / Inactive / Suspended, A–Z, ⚙ → Recharge / Invoice ---- */
+    /* ---- Edit Case: change status, assign to any staff member, add remarks (all remarks + changes are shown) ----
+       Real app: PATCH /cases/:id { status, assignee } and POST /cases/:id/remarks { text } */
+    caseEdit({ id }) {
+      const c = D.cases.find((x) => x.id === id) || D.cases[0];
+      if (!c.log) c.log = [{ kind: "created", text: "Case created", by: "Customer care", at: c.at }];
+      const me = meStaff();
+      const STAFF = [me, ...D.STAFF.filter((s) => s.emp !== me.emp)];
+      const allowed = STAFF.filter((s) => s.emp === me.emp || canAssignTo(s));
+      const isSupport = me.team === D.SUPPORT_TEAM;
+      const optOf = (s) => `<option value="${s.emp}">${s.emp === me.emp ? "Me · " : ""}${esc(s.name)} · ${esc(s.role)}</option>`;
+      // Customer Support sees every team (grouped); others see only their own team
+      const options = isSupport
+        ? [`<option value="${me.emp}">Me · ${esc(me.name)}</option>`, ...D.TEAMS.map((t) => { const m = allowed.filter((s) => s.team === t && s.emp !== me.emp); return m.length ? `<optgroup label="${t}">${m.map(optOf).join("")}</optgroup>` : ""; })].join("")
+        : allowed.map(optOf).join("");
+      // the current assignee may be in another team: show them, but they cannot be picked again
+      const cur = STAFF.find((s) => s.emp === c.toEmp);
+      const curOther = cur && !allowed.includes(cur) ? `<option value="${cur.emp}" disabled>${esc(cur.name)} · ${esc(cur.team)} (other team)</option>` : "";
+      const ST = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"]];
+      let st = c.status, to = c.toEmp || (c.assigned ? "?" : "");
+      const root = el(`
+        <section class="app" data-screen="case-edit">
+          ${subHead(`Edit ${c.id}`, `<span class="cs cs-${c.status}" id="ceBadge">${CASE_STATUS[c.status]}</span>`, esc(c.cat))}
+          <div class="scroll pad">
+            <div class="kv ce-kv">
+              <span><small>Customer</small><b>${esc(c.cust)}</b></span>
+              <span><small>User Name</small><b>${esc(c.user)}</b></span>
+              ${c.type ? `<span><small>Type</small><b>${esc(c.type)}</b></span>` : ""}
+              <span><small>Created</small><b>${stamp(c.at)}</b></span>
+            </div>
+            <div class="card form-sec">
+              <h5>Status</h5>
+              <div class="cmp-btns ce-st" role="radiogroup" aria-label="Case status">
+                ${ST.map(([k, l]) => `<button role="radio" data-st="${k}" class="cb-${k}"><span>${l}</span></button>`).join("")}
+              </div>
+              <h5 class="ce-h5">Assigned to</h5>
+              <label class="fl" id="ceToF"><select id="ceTo" aria-label="Assign to">
+                <option value="">Not assigned</option>
+                ${to === "?" ? `<option value="?">${esc(c.to)}</option>` : ""}
+                ${curOther}
+                ${options}
+              </select></label>
+              <p class="ce-who" id="ceWho"></p>
+              <p class="ce-rule" id="ceRule">${I.users}<span>${isSupport ? "Customer Support can assign to any team" : `You can assign only to <b>${esc(me.team)}</b> members`}</span></p>
+              <p class="hint err" id="ceErr"></p>
+              <button class="btn" id="ceSave" disabled><span class="lbl">Save changes</span></button>
+            </div>
+            <h4 class="sec-h">Remarks <small id="ceN"></small></h4>
+            <div class="card ce-add" id="ceAddF">
+              <textarea id="ceRem" rows="3" maxlength="300" placeholder="Write a remark (visit update, customer call, fix done…)"></textarea>
+              <div class="ce-add-b"><small id="ceCnt">0/300</small><button class="btn sm" id="ceAdd">${I.plus}Add remark</button></div>
+            </div>
+            <div class="tl" id="tl"></div>
+          </div>
+        </section>`);
+      const V = (s) => $(s, root);
+      const sel = V("#ceTo"), save = V("#ceSave"), err = V("#ceErr"), rem = V("#ceRem");
+      sel.value = to;
+      const staffOf = (emp) => STAFF.find((s) => s.emp === emp);
+      const changed = () => st !== c.status || to !== (c.toEmp || (c.assigned ? "?" : ""));
+      const sync = () => {
+        $$("[data-st]", root).forEach((b) => { const on = b.dataset.st === st; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+        const s = staffOf(to);
+        V("#ceWho").innerHTML = s ? `${I.phone}${esc(s.name)} · ${s.mobile}${s.emp === me.emp ? " (you)" : ` · ${esc(s.team)}`}` : "";
+        save.disabled = !changed();
+        err.textContent = "";
+      };
+      const ICON = { created: I.ticket, remark: I.doc, status: I.refresh, assign: I.users };
+      const drawLog = () => {
+        const list = [...c.log].sort((a, b) => b.at - a.at);
+        V("#ceN").textContent = `(${caseRemarks(c).length})`;
+        V("#tl").innerHTML = list.map((e) => `
+          <div class="tl-i k-${e.kind}">
+            <span class="tl-dot">${ICON[e.kind] || I.doc}</span>
+            <div class="tl-b">
+              <p>${esc(e.text)}</p>
+              <small>${esc(e.by)} · ${stamp(e.at)}</small>
+            </div>
+          </div>`).join("");
+        V("#ceBadge").className = `cs cs-${c.status}`;
+        V("#ceBadge").textContent = CASE_STATUS[c.status];
+      };
+      const addRemark = (text) => c.log.push({ kind: "remark", text, by: me.name, at: new Date() });
+      $$("[data-st]", root).forEach((b) => b.addEventListener("click", () => { st = b.dataset.st; sync(); }));
+      sel.addEventListener("change", () => { to = sel.value; sync(); });
+      rem.addEventListener("input", () => { V("#ceCnt").textContent = `${rem.value.length}/300`; });
+      V("#ceAdd").addEventListener("click", () => {
+        const t = rem.value.trim();
+        if (t.length < 3) { shake(V("#ceAddF")); toast("Write a remark first (at least 3 characters)", "error"); return; }
+        addRemark(t);
+        rem.value = ""; V("#ceCnt").textContent = "0/300";
+        drawLog();
+        toast("Remark added (demo)", "success");
+      });
+      save.addEventListener("click", async () => {
+        if (save.classList.contains("loading") || !changed()) return;
+        if (st !== "open" && !to) { shake(V("#ceToF")); err.textContent = "Assign the case to a staff member before moving it to WIP or Completed"; return; }
+        const pick = staffOf(to);
+        if (to !== (c.toEmp || (c.assigned ? "?" : "")) && pick && pick.emp !== me.emp && !canAssignTo(pick)) {   // same rule as the list (the server must check it too)
+          shake(V("#ceToF")); err.textContent = `You can assign only within ${me.team}`; return;
+        }
+        setLoading(save, true);
+        await wait(700);
+        setLoading(save, false);
+        const now = new Date();
+        if (to !== (c.toEmp || (c.assigned ? "?" : ""))) {
+          const s = staffOf(to);
+          c.log.push({ kind: "assign", text: s ? `Assigned to ${s.name}${s.emp === me.emp ? " (self)" : ""}` : "Unassigned", by: me.name, at: now });
+          if (s) Object.assign(c, { assigned: true, to: `${s.name} - ${s.mobile}`, toEmp: s.emp, mine: s.emp === me.emp });
+          else if (to === "") Object.assign(c, { assigned: false, to: "", toEmp: "", mine: false });
+        }
+        if (st !== c.status) {
+          c.log.push({ kind: "status", text: `Status changed: ${CASE_STATUS[c.status]} → ${CASE_STATUS[st]}`, by: me.name, at: new Date(now.getTime() + 1) });
+          c.status = st;
+        }
+        const t = rem.value.trim();   // a remark typed but not added yet is saved too
+        if (t.length >= 3) { addRemark(t); rem.value = ""; V("#ceCnt").textContent = "0/300"; }
+        drawLog(); sync();
+        toast(`Case ${c.id} updated (demo)`, "success");
+      });
+      sync(); drawLog();
+      return root;
+    },
+
+    /* ---- Customer list: All / Active / Inactive / Suspended, A–Z, ⚙ → Invoice ---- */
     customers({ view = "", days = 30, focus = false } = {}) {
       const P = OFFICE;
       const VIEWS = {
@@ -830,7 +1032,6 @@
           <div class="selbar" id="selbar" hidden>
             <span><small>Selected</small><b id="selName"></b></span>
             <div class="selbtns">
-              <button class="pill solid" data-sel="recharge">${I.card}Recharge</button>
               <button class="pill solid alt" data-sel="invoice">${I.doc}Invoice</button>
             </div>
           </div>
@@ -844,7 +1045,6 @@
         root.classList.toggle("has-sel", !!c);
         if (c) $("#selName", root).textContent = c.user;
       };
-      $('[data-sel="recharge"]', root).addEventListener("click", () => { const c = selected(); if (c) go("renew", { id: c.id }); });
       $('[data-sel="invoice"]', root).addEventListener("click", () => { const c = selected(); if (c) openInvoice(c); });
       const match = (c) => {
         if (view === "renewal") return expiring(days).includes(c);
@@ -873,7 +1073,7 @@
                 <button class="call" data-toast="Calling ${c.mobile} (demo)">${I.phone}${c.mobile}</button>
                 <span class="cust-acts">
                   ${c.ott ? `<em class="ott">OTT</em>` : ""}
-                  <button data-pick="${c.id}" aria-label="Recharge / Invoice for ${esc(c.user)}" aria-pressed="${c.id === state.custSel}">${I.gear}</button>
+                  <button data-pick="${c.id}" aria-label="Invoice for ${esc(c.user)}" aria-pressed="${c.id === state.custSel}">${I.gear}</button>
                   <button data-toast="Message sent to ${c.mobile} (demo)" aria-label="Message">${I.mail}</button>
                   <button data-info="${c.id}" aria-label="Customer details">${I.info}</button>
                 </span>
@@ -977,9 +1177,7 @@
         D.customers.push(c);
         OFFICE.counts.customers += 1;
         state.custNew = c.id;
-        successSheet("Customer created", `${esc(c.title)} ${esc(name)}<br/>User Name: <b>${esc(user)}</b> · Mobile: ${mob}`, "Done", () => { closeSheet(); back(); },
-          `<button class="btn ghost" id="cRe">Recharge a plan now</button>`);
-        $("#cRe").addEventListener("click", () => { closeSheet(); stack.pop(); history.replaceState({ depth: stack.length }, ""); stack.push({ name: "renew", params: { id: c.id } }); render("fwd"); });
+        successSheet("Customer created", `${esc(c.title)} ${esc(name)}<br/>User Name: <b>${esc(user)}</b> · Mobile: ${mob}`, "Done", () => { closeSheet(); back(); });
         toast("Customer created (demo)", "success");
       });
       return root;
@@ -989,9 +1187,7 @@
     custDetail({ id }) {
       const c = findCust(id);
       const G = [
-        ["Password", [["selfcare", I.key, "Reset Selfcare"], ["access", I.key, "Reset Access"], ["number", I.phone, "Change Number"], ["email", I.mail, "Change Email ID"], ["location", I.pin, "Update Location"]]],
-        ["Payment / Purchase", [["purchase", I.card, "Purchase"], ["payment", I.rupee, "Add Payment"], ["vas", I.bolt, "Add VAS Plan"]]],
-        ["Others", [["mac", I.router, "MAC Reset"], ["docs", I.doc, "Document"], ["item", I.box, "Add Item"], ["device", I.device, "Device Details"]]],
+        ["Others", [["mac", I.router, "MAC Reset"], ["docs", I.doc, "Document"]]],   // Device Details opens from the Device card above
       ];
       const root = el(`
         <section class="app" data-screen="customer-detail">
@@ -1000,7 +1196,6 @@
           <div class="actbar">
             <button class="btn ghost sm" data-b="case">${I.ticket}Case</button>
             <button class="btn ghost sm" data-b="invoice">${I.doc}Invoice</button>
-            <button class="btn sm" data-b="recharge">${I.card}Recharge</button>
           </div>
         </section>`);
       const draw = () => {
@@ -1012,24 +1207,31 @@
             <small>${esc(c.user)} · <span class="${c.online ? "on-txt" : ""}">${c.online ? "● Online" : "Offline"}</span></small>
             ${statusBadge(c.status)}
           </div>
-          <div class="card cd-stats">
+          <div class="card cd-stats one">
             <span><small>Activation Date</small><b>${dmy(c.activated)}</b></span>
-            <span><small>Balance</small><b>₹ ${money(c.balance)}</b></span>
           </div>
           <h4 class="sec-h">Internet Plan</h4>
           <div class="card cd-plan">
             <span class="tic t1">${I.wifi}</span>
-            <span><b>${esc(c.plan)}</b><small>${p ? `${p.speed} · Unlimited · ₹ ${p.price}` : "No plan yet — use Recharge"}</small>
+            <span><b>${esc(c.plan)}</b><small>${p ? `${p.speed} · Unlimited · ₹ ${p.price}` : "No plan yet"}</small>
             <small>${I.calendar}${c.status === "expired" ? "Expired on" : "Valid till"} ${dmy(c.expiry)}</small></span>
           </div>
           <h4 class="sec-h">OTT Plan</h4>
-          <div class="card cd-plan"><span class="tic t3">${I.play}</span><span><b>${c.ott && p ? `${p.ott} OTT Apps` : "Not subscribed"}</b><small>${c.ott && p ? `Included with ${esc(c.plan)}` : "Comes with a plan recharge"}</small></span></div>
+          <div class="card cd-plan"><span class="tic t3">${I.play}</span><span><b>${c.ott && p ? `${p.ott} OTT Apps` : "Not subscribed"}</b><small>${c.ott && p ? `Included with ${esc(c.plan)}` : "Comes with a plan"}</small></span></div>
           <h4 class="sec-h">Contact Details</h4>
           <div class="cd-contact">
             <button data-toast="Calling ${c.mobile} (demo)">${I.phone}<span>Call</span><small>${c.mobile}</small></button>
             <button data-toast="Email: ${esc(c.email)} (demo)">${I.mail}<span>Email</span><small>${esc(c.email)}</small></button>
             <button data-toast="Address: ${esc(c.address)}">${I.pin}<span>Address</span><small>${esc(c.address)}</small></button>
           </div>
+          ${(() => { const d = devOf(c), sg = rxBand(d.rx, d.on); return `
+          <h4 class="sec-h">Device</h4>
+          <button class="card cd-dev" data-a="device">
+            <span class="tic t1">${I.router}</span>
+            <span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? `Online · up ${dur(Date.now() - d.bootAt)}` : `Offline · last seen ${ago(d.lastSeen)}`}</small>
+            <small>Signal <b class="sg-${sg[1]}">${sg[0]}</b> · ${d.on ? `${d.rx.toFixed(2)} dBm · ${d.clients.filter((x) => x.on).length} devices connected` : "no live data"}</small></span>
+            ${I.chev}
+          </button>`; })()}
           ${G.map(([h, items]) => `
             <h4 class="sec-h">${h}</h4>
             <div class="card acc-grid">${items.map(([k, ic, l]) => `<button class="acc" data-a="${k}"><span class="acc-ic">${ic}</span><span>${l}</span></button>`).join("")}</div>`).join("")}
@@ -1037,20 +1239,28 @@
         $$("[data-a]", root).forEach((b) => b.addEventListener("click", () => ACT[b.dataset.a]()));
       };
       const ACT = {
-        selfcare: () => confirmSheet("Reset Selfcare", [["User", c.user], ["Send new password to", maskMobile(c.mobile)]], "Reset", () => busy("Resetting…", "Selfcare password reset and sent by SMS (demo)")),
-        access: () => confirmSheet("Reset Access", [["User", c.user], ["Send new password to", maskMobile(c.mobile)]], "Reset", () => busy("Resetting…", "Access (PPPoE) password reset (demo)")),
-        number: () => editSheet("Change Number", c.mobile, { type: "tel", max: 10, mode: "numeric", check: isMobile, err: "Enter a 10-digit mobile number starting with 6–9" },
-          (v) => { c.mobile = v; draw(); toast("Mobile number updated (demo)", "success"); }),
-        email: () => editSheet("Change Email ID", c.email === "—" ? "" : c.email, { type: "email", max: 60, mode: "email", check: isEmail, err: "Enter a valid email ID" },
-          (v) => { c.email = v; draw(); toast("Email ID updated (demo)", "success"); }),
-        location: () => editSheet("Update Location", c.address === "—" ? "" : c.address, { max: 80, check: (v) => v.length >= 5, err: "Enter at least 5 characters", hint: "Installation address or landmark" },
-          (v) => { c.address = v; draw(); toast("Location updated (demo)", "success"); }),
-        purchase: () => pickSheet("Purchase Plan", PLANS.map((p) => `${p.name} — ₹ ${p.price}`), (v, i) => askRecharge(c, PLANS[i], draw)),
-        payment: () => editSheet("Add Payment (₹)", "", { type: "number", max: 8, mode: "decimal", check: (v) => +v >= 1 && +v <= 50000, err: "Enter an amount between ₹1 and ₹50,000", hint: `Current balance: ₹ ${money(c.balance)}` },
-          (v) => { c.balance = Math.max(0, +c.balance - +v).toFixed(2); draw(); busy("Recording payment…", `Payment of ₹ ${money(v)} added (demo)`); }),
-        vas: () => pickSheet("Add VAS Plan (30 days)", D.VAS.map(([n, pr]) => `${n} — ₹ ${pr}`), (v, i) =>
-          confirmSheet("Add VAS Plan", [["User", c.user], ["VAS", D.VAS[i][0]], ["Amount", `₹ ${D.VAS[i][1]}`]], "Add", () => busy("Adding VAS…", `${D.VAS[i][0]} added for 30 days (demo)`))),
-        mac: () => confirmSheet("MAC Reset", [["User", c.user], ["Current MAC", c.mac]], "Reset MAC", () => { c.mac = "Not bound"; busy("Resetting MAC…", "MAC reset. Ask the customer to reconnect the router (demo)"); }),
+        // MAC Reset with an optional remark (saved on the device: Device Details → Overview shows the last reset)
+        mac: () => openSheet(`
+          <h3>MAC Reset</h3>
+          <div class="kv">
+            <span><small>User</small><b>${esc(c.user)}</b></span>
+            <span><small>Current MAC</small><b>${esc(c.mac)}</b></span>
+          </div>
+          <label class="fl"><small>Remarks (optional)</small>
+            <textarea id="mrRem" rows="3" maxlength="200" placeholder="Why is the MAC being reset? e.g. customer replaced the router" data-nofocus="1"></textarea></label>
+          <small class="pg-mini" id="mrCnt">0/200</small>
+          <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="mrGo">${I.router}Reset MAC</button></div>`, (sh) => {
+          const t = $("#mrRem", sh);
+          t.addEventListener("input", () => { $("#mrCnt", sh).textContent = `${t.value.length}/200`; });
+          $("[data-x]", sh).addEventListener("click", closeSheet);
+          $("#mrGo", sh).addEventListener("click", () => {
+            const remark = t.value.trim(), old = c.mac;
+            closeSheet();
+            c.mac = "Not bound";
+            devOf(c).macResets.unshift({ at: new Date(), by: meStaff().name, old, remark });
+            busy("Resetting MAC…", `MAC reset${remark ? " with remark" : ""}. Ask the customer to reconnect the router (demo)`);
+          });
+        }),
         docs: () => openSheet(`
           <h3>Documents</h3>
           <div class="kv">${c.docs.map(([n, ok]) => `<span><small>${esc(n)}</small><b class="${ok ? "ok-txt" : "warn-txt"}">${ok ? "Verified" : "Pending"}</b></span>`).join("")}</div>
@@ -1063,52 +1273,226 @@
             pickSheet("Upload which document?", pending, (n) => { c.docs.find((d) => d[0] === n)[1] = true; busy("Uploading…", `${n} uploaded (demo)`); });
           });
         }),
-        item: () => pickSheet("Add Item", D.ITEMS, (v) => { c.items.push(v); busy("Adding item…", `${v} added to the account (demo)`); }),
-        device: () => openSheet(`
-          <h3>Device Details</h3>
-          <div class="kv">
-            <span><small>Device</small><b>ONT · INDINET-ONT-200</b></span>
-            <span><small>Serial No</small><b>INONT${String(c.mobile).slice(-6)}</b></span>
-            <span><small>MAC</small><b>${esc(c.mac)}</b></span>
-            <span><small>Status</small><b>${c.online ? "Online" : "Offline"}</b></span>
-            ${c.items.length ? `<span><small>Items added</small><b>${c.items.map(esc).join(", ")}</b></span>` : ""}
-          </div>
-          <span class="demo-tag">Demo device</span>
-          <button class="btn ghost" data-x>Close</button>`, (sh) => $("[data-x]", sh).addEventListener("click", closeSheet)),
+        device: () => go("device", { id: c.id }),
       };
-      $('[data-b="recharge"]', root).addEventListener("click", () => go("renew", { id: c.id }));
       $('[data-b="invoice"]', root).addEventListener("click", () => openInvoice(c));
       $('[data-b="case"]', root).addEventListener("click", () => go("newCase", { user: c.user }));
       draw();
       return root;
     },
 
-    /* ---- Package Renew (Recharge) ---- */
-    renew({ id }) {
-      const c = findCust(id);
-      const COLORS = [["#1fa8f0", "#0d47c2"], ["#0d47c2", "#0b1e6e"], ["#f6b41c", "#e07b12"], ["#16b39a", "#1fa8f0"], ["#6a4fd8", "#0d47c2"], ["#e0a218", "#0d47c2"]];
+    /* ---- Device Details (read-only): live status, performance, connected devices, Wi-Fi, WAN/LAN + Ping test ---- */
+    device({ id, tab: tab0 = "overview" }) {
+      const c = findCust(id), d = devOf(c);
+      let tab = tab0, cf = "all";
+      const TABS = [["overview", "Overview"], ["perf", "Performance"], ["clients", "Connected"], ["wifi", "Wi-Fi"], ["wan", "WAN & LAN"]];
       const root = el(`
-        <section class="app" data-screen="renew">
-          ${subHead("Package Renew", "", `Choose a plan for ${esc(c.user)}`)}
-          <div class="scroll pad">
-            <div class="wallet-strip">${I.wallet}<span>Wallet balance</span><b>₹ <span id="wb">${money(OFFICE.wallet)}</span></b></div>
-            <div class="list">
-              ${PLANS.map((p, k) => `
-                <div class="plan" style="--pc1:${COLORS[k][0]};--pc2:${COLORS[k][1]}">
-                  <div class="plan-top">
-                    <span class="plan-ic">${I.wifi}</span>
-                    <span class="plan-name"><b>₹ ${p.price}</b><small>${p.name}</small></span>
-                    <span class="plan-sp">${p.speed}</span>
-                  </div>
-                  <small class="plan-l">Unlimited data · ${p.days} days${p.name === c.plan ? " · <b>Current plan</b>" : ""}</small>
-                  <small class="plan-l">${I.play}${p.ott} OTT Apps included</small>
-                  <button class="plan-btn" data-plan="${k}">Subscribe Now ${I.chev}</button>
-                </div>`).join("")}
+        <section class="app" data-screen="device">
+          ${subHead("Device Details", `<span class="ro-chip">${I.eye}View only</span>`, esc(c.user))}
+          <div class="scroll pad" id="dvS">
+            <div class="dv-hero" id="dvHero"></div>
+            <div class="dv-quick" id="dvQuick"></div>
+            <div class="card dv-ping">
+              <div class="dv-ping-h"><span class="tic t2">${I.ping}</span><span><b>Ping test</b><small>Check that the customer's router answers</small></span></div>
+              <div class="seg sm" role="radiogroup" aria-label="Ping target">
+                <button role="radio" data-pt="router">Router</button><button role="radio" data-pt="gw">Gateway</button><button role="radio" data-pt="net">Internet</button>
+              </div>
+              <div class="dv-ping-row">
+                <span class="dv-ping-ip" id="pIp"></span>
+                <label class="dv-pk">Packets <select id="pN" aria-label="Packets"><option>4</option><option>10</option></select></label>
+                <button class="btn sm" id="pGo">${I.ping}Start ping</button>
+              </div>
+              <div class="term" id="term" hidden></div>
+              <div class="ping-sum" id="pSum" hidden></div>
             </div>
-            <p class="more-note">Demo • The amount is taken from your wallet (simulated)</p>
+            <div class="tabs dv-tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}">${l}</button>`).join("")}</div>
+            <div id="dvTab" class="dv-tab"></div>
+            <p class="ro-note">${I.lock}View only. Device settings can be changed only by the customer or the NOC, not from this app.</p>
           </div>
         </section>`);
-      $$("[data-plan]", root).forEach((b) => b.addEventListener("click", () => askRecharge(c, PLANS[+b.dataset.plan], () => { $("#wb", root).textContent = money(OFFICE.wallet); }, true)));
+      const V = (s) => $(s, root);
+      const here = stack[stack.length - 1];
+      const sg = () => rxBand(d.rx, d.on);
+      const pct = (v, lo, hi) => Math.max(3, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+      const lvl = (v, warn, bad) => (v >= bad ? "bad" : v >= warn ? "mid" : "ok");
+      const meter = (label, ic, val, unit, p, cls) => `<div class="meter"><span class="meter-l">${ic}${label}</span><b class="sg-${cls}">${val}${unit}</b><i><em class="m-${cls}" style="width:${p}%"></em></i></div>`;
+      const kv = (rows) => `<div class="kv">${rows.filter(Boolean).map(([k, v, cp]) => `<span><small>${k}</small><b>${v}${cp ? `<button class="copy" data-copy="${esc(cp)}" aria-label="Copy ${k}">${I.copy}</button>` : ""}</b></span>`).join("")}</div>`;
+      const bars = (rssi) => { const n = rssi == null ? 0 : rssi > -50 ? 4 : rssi > -60 ? 3 : rssi > -70 ? 2 : 1; return `<span class="sbars s${n}"><i></i><i></i><i></i><i></i></span>`; };
+
+      const drawHero = () => {
+        V("#dvHero").innerHTML = `
+          <div class="dv-ic">${I.router}<i class="dv-dot ${d.on ? "on" : ""}"></i></div>
+          <div class="dv-ht">
+            <b>${esc(d.model)}</b><small>${esc(d.kind)}</small>
+            <span class="dv-st ${d.on ? "on" : ""}">${d.on ? `● Online · up ${dur(Date.now() - d.bootAt)}` : `● Offline · last seen ${ago(d.lastSeen)}`}</span>
+          </div>
+          <button class="dv-sync" id="dvSync" aria-label="Refresh device data">${I.refresh}<small>Synced ${ago(d.syncedAt)}</small></button>`;
+        V("#dvQuick").innerHTML = [
+          [I.wifi, "Signal", sg()[0], d.on ? `${d.rx.toFixed(2)} dBm` : "—", sg()[1]],
+          [I.users, "Connected", d.clients.filter((x) => x.on).length, "devices", "ok"],
+          [I.trend, "Speed now", d.on ? `${d.down}` : "—", d.on ? `Mbps ↓ · ${d.up} ↑` : "", "ok"],
+          [I.temp, "Temperature", d.on ? `${d.temp}°C` : "—", d.on ? (d.temp >= 60 ? "Hot" : "Normal") : "", d.temp >= 60 ? "bad" : "ok"],
+        ].map(([ic, l, v, s2, cls]) => `<div class="dq"><span class="dq-l">${ic}${l}</span><b class="sg-${cls}">${v}</b><small>${s2}</small></div>`).join("");
+        V("#dvSync").addEventListener("click", refresh);
+      };
+      const TABV = {
+        overview: () => kv([
+          ["Model", esc(d.model)], ["Device type", esc(d.kind)], ["Brand", esc(d.brand)],
+          ["Serial number", d.serial, d.serial], ["Firmware", d.fw], ["Hardware", d.hw],
+          ["Device MAC", d.mac, d.mac], ["Bound MAC (account)", esc(c.mac)],
+          ["WAN IP", d.wanIp, d.on ? d.wanIp : ""], ["LAN IP", d.lanIp],
+          ["Status", d.on ? `<span class="sg-ok">Online</span>` : `<span class="sg-bad">Offline</span>`],
+          ["Up time", d.on ? dur(Date.now() - d.bootAt) : "—"], ["Last switched on", stamp(new Date(d.bootAt))],
+          ["Installed on", dmy(d.installedAt)],
+          d.macResets.length ? ["Last MAC reset", `${stamp(d.macResets[0].at)} · ${esc(d.macResets[0].by)}${d.macResets[0].remark ? `<br/><span class="muted">“${esc(d.macResets[0].remark)}”</span>` : ""}`] : null,
+        ]),
+        perf: () => {
+          const max = Math.max(...d.usage7.map((x) => x[0] + x[1]));
+          const days = Array.from({ length: 7 }, (_, k) => new Date(Date.now() - (6 - k) * 864e5));
+          return `
+          <div class="card dv-card">
+            <h5>Fibre (optical) signal</h5>
+            <div class="optic">
+              <span><small>Rx power</small><b class="sg-${sg()[1]}">${d.on ? d.rx.toFixed(2) : "—"} <em>dBm</em></b><small class="sg-${sg()[1]}">${sg()[0]}</small></span>
+              <span><small>Tx power</small><b>${d.on ? d.tx.toFixed(2) : "—"} <em>dBm</em></b><small>Normal</small></span>
+            </div>
+            <div class="rx-scale"><i class="z-bad"></i><i class="z-mid"></i><i class="z-ok"></i>${d.on ? `<em style="left:${pct(d.rx, -30, -14)}%"></em>` : ""}</div>
+            <div class="rx-lbl"><span style="left:0">-30</span><span style="left:31.25%">-25</span><span style="left:62.5%">-20</span><span>-14 dBm</span></div>
+          </div>
+          <div class="card dv-card">
+            <h5>Live throughput <small>(plan ${d.cap >= 1000 ? d.cap / 1000 + " Gbps" : d.cap + " Mbps"})</small></h5>
+            ${meter("Download", I.down, d.on ? d.down : 0, " Mbps", d.on ? pct(d.down, 0, d.cap) : 3, "ok")}
+            ${meter("Upload", I.up, d.on ? d.up : 0, " Mbps", d.on ? pct(d.up, 0, d.cap) : 3, "ok")}
+          </div>
+          <div class="card dv-card">
+            <h5>Device health</h5>
+            ${meter("CPU", I.cpu, d.on ? d.cpu : "—", d.on ? "%" : "", d.on ? d.cpu : 3, lvl(d.cpu, 60, 85))}
+            ${meter("Memory", I.box, d.mem, "%", d.mem, lvl(d.mem, 70, 90))}
+            ${meter("Temperature", I.temp, d.on ? d.temp : "—", d.on ? "°C" : "", d.on ? pct(d.temp, 20, 80) : 3, lvl(d.temp, 55, 65))}
+          </div>
+          <div class="card dv-card">
+            <h5>Stability · last 24 hours</h5>
+            <div class="stab">
+              <span><b class="sg-${d.drops24 > 3 ? "bad" : d.drops24 ? "mid" : "ok"}">${d.drops24}</b><small>Link drops</small></span>
+              <span><b class="sg-${d.reboots24 > 1 ? "bad" : d.reboots24 ? "mid" : "ok"}">${d.reboots24}</b><small>Reboots</small></span>
+              <span><b class="sg-${d.latency > 25 ? "bad" : d.latency > 12 ? "mid" : "ok"}">${d.latency}<em>ms</em></b><small>Avg latency</small></span>
+              <span><b class="sg-${d.loss > 2 ? "bad" : d.loss > 0.5 ? "mid" : "ok"}">${d.loss}<em>%</em></b><small>Packet loss</small></span>
+            </div>
+          </div>
+          <div class="card dv-card">
+            <h5>Data usage · last 7 days <small>(${d.usage7.reduce((a, x) => a + x[0] + x[1], 0).toFixed(1)} GB)</small></h5>
+            <div class="ubars">${d.usage7.map(([dn, up], k) => `<span title="${dn} GB down · ${up} GB up"><i style="height:${(dn / max) * 100}%"></i><i class="u" style="height:${(up / max) * 100}%"></i><small>${["S", "M", "T", "W", "T", "F", "S"][days[k].getDay()]}</small></span>`).join("")}</div>
+            <div class="ulegend"><span><i></i>Download</span><span><i class="u"></i>Upload</span></div>
+          </div>`;
+        },
+        clients: () => {
+          const list = d.clients.filter((x) => cf === "all" || (cf === "on" ? x.on : !x.on));
+          return `
+          <div class="pg-chips cf">${[["all", "All", d.clients.length], ["on", "Active", d.clients.filter((x) => x.on).length], ["off", "Inactive", d.clients.filter((x) => !x.on).length]]
+            .map(([k, l, n]) => `<button class="chip${k === cf ? " on" : ""}" data-cf="${k}">${l} · ${n}</button>`).join("")}</div>
+          <div class="list">${list.length ? list.map((x) => `
+            <div class="card cl ${x.on ? "" : "off"}">
+              <span class="tic ${x.band === "LAN" ? "t3" : "t1"}">${x.band === "LAN" ? I.device : I.wifi}</span>
+              <span class="cl-t"><b>${esc(x.host)}</b><small>${x.ip} · ${x.mac}</small>
+                <small>${x.band === "LAN" ? "Wired (LAN)" : x.band === "5G" ? "5 GHz Wi-Fi" : "2.4 GHz Wi-Fi"} · ${x.rate}${x.on ? ` · ↓ ${x.down} MB ↑ ${x.up} MB` : ""}</small></span>
+              <span class="cl-r">${x.band === "LAN" ? `<em class="badge st-inactive">LAN</em>` : `${bars(x.on ? x.rssi : null)}<small>${x.on ? x.rssi + " dBm" : "—"}</small>`}
+                <em class="badge ${x.on ? "st-active" : "st-inactive"}">${x.on ? "Active" : "Inactive"}</em></span>
+            </div>`).join("") : `<div class="empty">${I.wifi}<b>No devices</b></div>`}</div>`;
+        },
+        wifi: () => d.wifi.map((w) => `
+          <div class="card dv-card wf">
+            <div class="wf-h"><span class="tic ${w.on ? "t1" : "t5"}">${I.wifi}</span><span><b>${esc(w.ssid)}</b><small>${w.band}</small></span>
+              <em class="badge ${w.on ? "st-active" : "st-inactive"}">${w.on ? "On" : "Off"}</em></div>
+            ${kv([["Channel", w.ch], ["Channel width", w.width], ["Security", w.sec], ["Transmit power", w.power], ["Connected devices", w.n]])}
+          </div>`).join(""),
+        wan: () => `
+          <h5 class="dv-h5">WAN (internet connection)</h5>
+          ${kv([["Connection name", d.wanName], ["Type", d.wanType], ["Connection type", "IP_Routed"], ["VLAN ID", d.vlan],
+            ["External IP", d.wanIp, d.on ? d.wanIp : ""], ["Gateway", d.gateway], ["DNS", d.dns], ["Sent / Received", `${d.sent} GB / ${d.recv} GB`],
+            ["Status", d.on ? `<span class="sg-ok">Connected</span>` : `<span class="sg-bad">Disconnected</span>`]])}
+          <h5 class="dv-h5">LAN</h5>
+          ${kv([["LAN IP", d.lanIp], ["DHCP range", d.dhcp]])}
+          <div class="lanp">${d.lan.map((p) => `<span class="${p.up ? "up" : ""}">${I.device}<b>LAN ${p.port}</b><small>${p.up ? p.speed : "Not connected"}</small></span>`).join("")}</div>`,
+      };
+      const drawTab = () => {
+        here.params = { id, tab };
+        $$("[data-tab]", root).forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+        const box = V("#dvTab");
+        box.innerHTML = TABV[tab]();
+        box.classList.remove("swap"); void box.offsetWidth; box.classList.add("swap");
+        $$("[data-cf]", box).forEach((b) => b.addEventListener("click", () => { cf = b.dataset.cf; drawTab(); }));
+        $$("[data-copy]", box).forEach((b) => b.addEventListener("click", () => { try { navigator.clipboard.writeText(b.dataset.copy); } catch (e) { /* blocked */ } toast(`Copied ${b.dataset.copy}`); }));
+      };
+      $$("[data-tab]", root).forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; drawTab(); }));
+
+      // Refresh: re-read live values from the device (demo: small random changes)
+      async function refresh() {
+        const btn = V("#dvSync");
+        if (btn.classList.contains("spin")) return;
+        btn.classList.add("spin"); $("small", btn).textContent = "Syncing…";
+        await wait(1000);
+        if (!root.isConnected) return;
+        const j = (v, k, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v + (Math.random() - 0.5) * k)));
+        if (d.on) {
+          Object.assign(d, { cpu: j(d.cpu, 14, 3, 95), mem: j(d.mem, 6, 20, 95), temp: j(d.temp, 3, 35, 75), down: j(d.down, d.cap * 0.2, 1, d.cap), up: j(d.up, d.cap * 0.06, 1, d.cap),
+            rx: +(d.rx + (Math.random() - 0.5) * 0.4).toFixed(2) });
+          d.clients.forEach((x) => { if (x.on && x.rssi != null) x.rssi = j(x.rssi, 6, -88, -35); if (x.on) { x.down += Math.round(Math.random() * 40); x.up += Math.round(Math.random() * 8); } });
+        }
+        d.syncedAt = Date.now();
+        drawHero(); drawTab();
+        toast(d.on ? "Device data refreshed (demo)" : "Device is offline. Showing the last known data", d.on ? "success" : "");
+      }
+
+      // Ping test
+      const TARGET = { router: () => (d.on ? d.wanIp : "100.64.x.x"), gw: () => d.gateway, net: () => "8.8.8.8" };
+      let pt = "router", pinging = false;
+      const syncPt = () => {
+        $$("[data-pt]", root).forEach((b) => { const on = b.dataset.pt === pt; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+        V("#pIp").innerHTML = `${{ router: "Customer router", gw: "Indinet gateway", net: "Google DNS" }[pt]}<b>${TARGET[pt]()}</b>`;
+      };
+      $$("[data-pt]", root).forEach((b) => b.addEventListener("click", () => { if (!pinging) { pt = b.dataset.pt; syncPt(); } }));
+      V("#pGo").addEventListener("click", async () => {
+        if (pinging) return;
+        pinging = true;
+        const btn = V("#pGo"), term = V("#term"), sum = V("#pSum"), N = +V("#pN").value, ip = TARGET[pt]();
+        btn.disabled = true; btn.innerHTML = `${I.ping}Pinging…`;
+        $$("[data-pt]", root).forEach((b) => { b.disabled = true; });
+        term.hidden = false; sum.hidden = true;
+        term.innerHTML = `<p class="cmd">$ ping ${ip} -c ${N} -s 56</p>`;
+        const weak = d.rx < -25, reach = d.on;   // an offline router answers nothing (the gateway / internet still answer from the NOC)
+        const base = { router: weak ? 26 : 4, gw: 2, net: 14 }[pt], jit = { router: weak ? 40 : 6, gw: 3, net: 12 }[pt];
+        const times = [];
+        for (let k = 1; k <= N; k++) {
+          await wait(650);
+          if (!root.isConnected) return;
+          const lost = (pt === "router" && !reach) || (pt === "router" && weak && Math.random() < 0.25);
+          const t = Math.round(base + Math.random() * jit);
+          if (!lost) times.push(t);
+          term.insertAdjacentHTML("beforeend", lost ? `<p class="lost">Request timed out. (seq=${k})</p>`
+            : `<p>64 bytes from ${ip}: seq=${k} ttl=${pt === "net" ? 117 : 64} time=<b class="${t > 50 ? "bad" : t > 20 ? "mid" : ""}">${t} ms</b></p>`);
+          term.scrollTop = term.scrollHeight;
+        }
+        const ok = times.length, loss = Math.round(((N - ok) / N) * 100);
+        const avg = ok ? Math.round(times.reduce((a, x) => a + x, 0) / ok) : 0;
+        const [verdict, cls, why] = !ok ? ["Unreachable", "bad", pt === "router" ? "The router did not answer. It may be switched off, or the fibre is cut. Ask the customer to check the power and the PON light, or create a case." : "No reply."]
+          : loss >= 20 || avg > 50 ? ["Poor", "bad", "Replies are slow or packets are lost. A weak fibre signal causes lag and drops. Check the Rx power and the drop wire."]
+          : loss > 0 || avg > 20 ? ["Fair", "mid", "The connection works but is not perfect. Keep an eye on it."]
+          : ["Good", "ok", "The router answers quickly with no packet loss."];
+        sum.hidden = false;
+        sum.innerHTML = `
+          <div class="ps-h"><b class="sg-${cls}">${verdict}</b><small>${ip}</small></div>
+          <div class="stab">
+            <span><b>${N}</b><small>Sent</small></span><span><b>${ok}</b><small>Received</small></span>
+            <span><b class="sg-${loss ? "bad" : "ok"}">${loss}<em>%</em></b><small>Loss</small></span>
+            <span><b>${ok ? `${Math.min(...times)}/${avg}/${Math.max(...times)}` : "—"}</b><small>Min/Avg/Max ms</small></span>
+          </div>
+          <p class="ps-why">${why}</p>`;
+        btn.disabled = false; btn.innerHTML = `${I.refresh}Ping again`;
+        $$("[data-pt]", root).forEach((b) => { b.disabled = false; });
+        pinging = false;
+      });
+
+      syncPt(); drawHero(); drawTab();
       return root;
     },
 
@@ -1129,126 +1513,6 @@
       return root;
     },
 
-    /* ---- Wallet Top Up + Transaction History ---- */
-    topup() {
-      const sess = state.session || {};
-      let show = "all";
-      const root = el(`
-        <section class="app" data-screen="topup">
-          ${subHead("Wallet Top Up")}
-          <div class="scroll pad">
-            <div class="bal-card"><small>Wallet balance</small><b>₹ <span id="bal">${money(OFFICE.wallet)}</span></b>${I.wallet}</div>
-            <div class="card form-sec">
-              <label class="fl"><small>Enter Email</small><input id="email" type="email" value="${esc(OFFICE.email)}" autocomplete="email" /></label>
-              <label class="fl"><small>Mobile Number</small><input id="mob" type="tel" inputmode="numeric" maxlength="10" value="${esc(sess.mobile || DEMO_MOBILE)}" /></label>
-              <label class="fl"><small>Enter Amount</small><input id="amt" type="text" inputmode="decimal" placeholder="₹ 0.00" /></label>
-              <div class="quick">${[500, 1000, 2000, 5000].map((n) => `<button class="chip" data-q="${n}">+ ₹${n.toLocaleString("en-IN")}</button>`).join("")}</div>
-              <p class="hint" id="err"></p>
-              <button class="btn" id="pay"><span class="lbl">Pay Now</span></button>
-              <p class="pg-hint">${I.lock}Secure payment on Indinet Pay · UPI, Card, Net Banking, Wallets</p>
-            </div>
-            <h4 class="sec-h">Transaction History</h4>
-            <div class="radios" role="radiogroup" aria-label="Show">
-              ${[["all", "All"], ["success", "Success"], ["fail", "Fail"]].map(([k, l]) => `<button role="radio" data-show="${k}" class="${k === "all" ? "on" : ""}" aria-checked="${k === "all"}"><i></i>${l}</button>`).join("")}
-            </div>
-            <div class="list" id="list"></div>
-          </div>
-        </section>`);
-      const email = $("#email", root), mob = $("#mob", root), amt = $("#amt", root), err = $("#err", root), btn = $("#pay", root);
-      const fail = (input, msg) => { shake(input.closest(".fl")); err.textContent = msg; err.className = "hint err"; toast(msg, "error"); input.focus(); };
-      const draw = () => {
-        const list = D.txns.filter((t) => show === "all" || t.status === show);
-        $("#list", root).innerHTML = list.length
-          ? list.map((t) => `
-            <div class="card txn">
-              <span class="tic ${t.status === "success" ? "t4" : "t5"}">${t.status === "success" ? I.check : I.x}</span>
-              <span><b>₹ ${money(t.amount)}</b><small>${stamp(t.at)}</small><small>${t.id}${t.method ? ` · ${esc(t.method)}` : ""}</small></span>
-              <em class="badge ${t.status === "success" ? "st-active" : "st-suspended"}">${t.status === "success" ? "Success" : "Fail"}</em>
-            </div>`).join("")
-          : `<p class="more-note">No ${show === "all" ? "" : show === "success" ? "successful " : "failed "}transactions</p>`;
-      };
-      digitsOnly(mob, 10);
-      amt.addEventListener("input", () => { amt.value = amt.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").replace(/(\.\d{2}).+/, "$1"); err.textContent = ""; });
-      amt.addEventListener("keydown", (e) => { if (e.key === "Enter") btn.click(); });
-      $$("[data-q]", root).forEach((b) => b.addEventListener("click", () => { amt.value = String((parseFloat(amt.value) || 0) + +b.dataset.q); err.textContent = ""; }));
-      btn.addEventListener("click", async () => {
-        if (btn.classList.contains("loading")) return;
-        if (!isEmail(email.value.trim())) return fail(email, "Enter a valid email");
-        if (!isMobile(mob.value)) return fail(mob, "Enter a valid 10-digit mobile number");
-        const n = parseFloat(amt.value);
-        if (!(n >= 1 && n <= 100000)) return fail(amt, "Enter an amount between ₹1 and ₹1,00,000");
-        err.textContent = "";
-        amt.blur();
-        // Pay on the Indinet Pay gateway; the wallet is credited only after a successful payment
-        payOnline({
-          amount: n, purpose: "Wallet top up", payer: (state.session && state.session.emp) || "",
-          onPaid: (r) => {
-            OFFICE.wallet = (parseFloat(OFFICE.wallet) + n).toFixed(2);
-            D.txns.unshift({ id: r.txn, amount: n, status: "success", at: r.at, method: r.method });
-            return () => {
-              successSheet("Payment successful", `₹ ${money(n)} added to your wallet.<br/>New balance: <b>₹ ${money(OFFICE.wallet)}</b><br/>${esc(r.method)} · Txn ID ${r.txn}`);
-              toast("Payment successful (demo)", "success");
-            };
-          },
-          onFail: (r) => {
-            D.txns.unshift({ id: r.txn, amount: n, status: "fail", at: r.at, method: r.method });
-            return () => toast("Payment failed. Nothing was added to the wallet (demo)", "error");
-          },
-        });
-      });
-      $$("[data-show]", root).forEach((b) => b.addEventListener("click", () => {
-        show = b.dataset.show;
-        $$("[data-show]", root).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
-        draw();
-      }));
-      draw();
-      return root;
-    },
-
-    /* ---- OTT Commission (date range → entries) ---- */
-    commission() {
-      const today = new Date();
-      const from0 = new Date(today.getTime() - 30 * 864e5);
-      const root = el(`
-        <section class="app" data-screen="commission">
-          ${subHead("OTT Commission")}
-          <div class="dates">
-            <label class="date">${I.calendar}<span id="fromTxt">${dmy(from0)}</span><input id="from" type="date" value="${isoDay(from0)}" max="${isoDay(today)}" aria-label="From date" /></label>
-            <label class="date">${I.calendar}<span id="toTxt">${dmy(today)}</span><input id="to" type="date" value="${isoDay(today)}" max="${isoDay(today)}" aria-label="To date" /></label>
-            <button class="go-btn" id="go" aria-label="Search">${I.search}</button>
-          </div>
-          <div class="scroll pad"><div class="sum" id="sum"></div><div class="list" id="list"></div><p class="more-note" id="note"></p></div>
-        </section>`);
-      const from = $("#from", root), to = $("#to", root);
-      const parse = (v) => { const [y, m, d] = v.split("-").map(Number); return new Date(y, m - 1, d); };
-      [[from, "#fromTxt"], [to, "#toTxt"]].forEach(([inp, txt]) => {
-        inp.addEventListener("change", () => { if (inp.value) $(txt, root).textContent = dmy(parse(inp.value)); });
-        inp.addEventListener("click", () => { try { inp.showPicker(); } catch (e) { /* older browsers */ } });
-      });
-      const draw = () => {
-        if (!from.value || !to.value) return;
-        const a = parse(from.value), b = new Date(parse(to.value).getTime() + 864e5 - 1);
-        if (a > b) { toast("From date must be before To date", "error"); return; }
-        const list = D.commission.filter((c) => c.at >= a && c.at <= b);
-        const total = list.reduce((n, c) => n + c.amount, 0);
-        $("#sum", root).innerHTML = `<div class="card sum-card"><span><small>Total commission</small><b>₹ ${money(total)}</b></span><span><small>Entries</small><b>${list.length}</b></span></div>`;
-        $("#list", root).innerHTML = list.length
-          ? list.map((c) => `
-            <div class="card comm">
-              <div class="comm-h"><b class="${c.amount > 0 ? "ok-txt" : "muted"}">₹ ${c.amount.toFixed(1)}</b><span>${stamp(c.at)}</span></div>
-              <p><span>Type</span><b>${c.type}</b></p>
-              <p><span>Total transaction amount</span><b>₹ ${c.total.toFixed(1)}</b></p>
-              <p><span>Opening wallet</span><b>₹ ${c.opening.toFixed(1)}</b></p>
-              <p><span>Closing wallet</span><b>₹ ${c.closing.toFixed(1)}</b></p>
-            </div>`).join("")
-          : `<div class="empty">${I.calendar}<b>No commission found</b><p>Try a different date range.</p></div>`;
-        $("#note", root).textContent = list.length ? `${list.length} entr${list.length === 1 ? "y" : "ies"} from ${dmy(a)} to ${dmy(parse(to.value))}` : "";
-      };
-      $("#go", root).addEventListener("click", draw);
-      draw();
-      return root;
-    },
-
     /* ---- Subscriber / Business Report ---- */
     report() {
       const C = OFFICE.counts;
@@ -1258,16 +1522,15 @@
       const pmax = Math.max(1, ...byPlan.map((x) => x[1]));
       const cs = ["open", "wip", "done"].map((k) => [CASE_STATUS[k], D.cases.filter((c) => c.status === k).length, k]);
       const csTot = Math.max(1, cs.reduce((n, x) => n + x[1], 0));
-      const renewals = D.txns.filter((t) => t.status === "success").reduce((n, t) => n + t.amount, 0);
       const root = el(`
         <section class="app" data-screen="report">
           ${subHead("Subscriber Report", "", esc(OFFICE.name))}
           <div class="scroll pad">
             <div class="kpis">
               <div class="card kpi"><small>Total customers</small><b>${C.customers}</b></div>
-              <div class="card kpi"><small>Expiring in 7 days</small><b>${expiring(7).length}</b></div>
+              <button class="card kpi" data-renew="7"><small>Expiring in 7 days ›</small><b>${expiring(7).length}</b></button>
               <div class="card kpi"><small>Open cases</small><b>${cs[0][1] + cs[1][1]}</b></div>
-              <div class="card kpi"><small>Wallet top ups</small><b>₹ ${money(renewals)}</b></div>
+              <button class="card kpi" data-view="online"><small>Online now ›</small><b>${C.online}</b></button>
             </div>
             <h4 class="sec-h">Customers by status</h4>
             <div class="card bars">${st.map(([k, l, n]) => `<button class="bar" data-view="${k}"><span>${l}</span><i><em class="b-${k}" style="width:${Math.max(2, (n / max) * 100)}%"></em></i><b>${n}</b></button>`).join("")}</div>
@@ -1281,193 +1544,7 @@
           </div>
         </section>`);
       $$("[data-view]", root).forEach((b) => b.addEventListener("click", () => go("customers", { view: b.dataset.view })));
-      return root;
-    },
-
-    /* ---- Indinet Pay: simulated payment gateway ----
-       Real app: create the order on the server → open the payment provider's checkout → verify the payment on the server.
-       Params: amount, purpose, order, payer, method ("upi" | "card" | "nb" | "wallet"), upiMode ("id" | "qr"),
-       onPaid(res) / onFail(res): called just before going back; each may return a function that runs once the app
-       screen is back (e.g. to show a success sheet). res = { ok, txn, method, amount, order, at }. */
-    payGateway({ amount = 0, purpose = "", order = "", payer = "", method: m0 = "upi", upiMode: u0 = "id", onPaid, onFail }) {
-      const BANKS = ["State Demo Bank", "Demo National Bank", "Demo City Bank", "Demo Co-op Bank", "Demo Gramin Bank", "Demo Union Bank"];
-      const WALLETS = ["Demo Wallet", "Demo Pay Wallet", "Demo Cash Wallet"];
-      const M = [["upi", I.bolt, "UPI", "UPI ID or QR code"], ["card", I.card, "Credit / Debit Card", "Visa, Mastercard, RuPay"],
-        ["nb", I.globe, "Net Banking", "All major banks"], ["wallet", I.wallet, "Wallets", "Pay with a wallet"]];
-      const BODY = {
-        upi: `
-          <div class="seg sm" role="radiogroup" aria-label="UPI option">
-            <button role="radio" data-upim="id">UPI ID</button><button role="radio" data-upim="qr">QR code</button>
-          </div>
-          <div id="upiId">
-            <label class="fl" id="wUpi"><small>UPI ID</small><input id="pgUpi" placeholder="name@bank" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
-            <div class="pg-chips">${["@okdemo", "@ybldemo", "@paydemo"].map((a) => `<button class="chip" data-upi="${a}">${a}</button>`).join("")}</div>
-          </div>
-          <div id="upiQr" class="pg-qr">${qrSVG(order)}<b>₹ ${money(amount)}</b><small>Ask the customer to scan with any UPI app, then tap the button below</small></div>`,
-        card: `
-          <label class="fl" id="wCn"><small>Card number</small><input id="pgCn" inputmode="numeric" maxlength="19" value="4111 1111 1111 1111" autocomplete="off" /></label>
-          <div class="pg-2">
-            <label class="fl" id="wEx"><small>Expiry (MM/YY)</small><input id="pgEx" inputmode="numeric" maxlength="5" value="12/30" autocomplete="off" /></label>
-            <label class="fl" id="wCvv"><small>CVV</small><input id="pgCvv" type="password" inputmode="numeric" maxlength="3" placeholder="•••" autocomplete="off" /></label>
-          </div>
-          <label class="fl" id="wNm"><small>Name on card</small><input id="pgNm" maxlength="30" value="INDINET DEMO" autocomplete="off" /></label>
-          <small class="pg-mini">Demo test card is filled in. Enter any 3-digit CVV. The bank OTP is ${DEMO_OTP}.</small>`,
-        nb: `<div class="pg-chips">${BANKS.map((b) => `<button class="chip" data-bank="${b}">${b}</button>`).join("")}</div>`,
-        wallet: `<div class="pg-chips">${WALLETS.map((b) => `<button class="chip" data-wal="${b}">${b}</button>`).join("")}</div>`,
-      };
-      let method = M.some((x) => x[0] === m0) ? m0 : "upi", upiMode = u0 === "qr" ? "qr" : "id", outcome = "success", finished = false;
-      const pick = { bank: "", wal: "" };
-      const root = el(`
-        <section class="app pg" data-screen="pay-gateway">
-          <header class="top pg-top">
-            <button class="ic-btn" data-pg="cancel" aria-label="Cancel payment">${I.x}</button>
-            <span class="top-t pg-brand"><h2>Indinet <em>Pay</em></h2><small>${I.lock}Secure checkout · demo</small></span>
-            <span class="pg-timer" id="pgT" title="Time left to pay">10:00</span>
-          </header>
-          <div class="scroll pad">
-            <div class="card pg-merch">
-              <span class="pg-logo"><img src="assets/img/mark.png" alt="" /></span>
-              <span class="pg-info"><b>Indinet Broadband</b><small>${esc(purpose)}</small><small>Order ${esc(order)}${payer ? ` · ${esc(payer)}` : ""}</small></span>
-              <span class="pg-amt"><small>Amount</small><b>₹ ${money(amount)}</b></span>
-            </div>
-            <h4 class="sec-h">Choose a payment method</h4>
-            <div class="pg-methods">
-              ${M.map(([k, ic, l, d]) => `
-                <div class="card pg-m" data-m="${k}">
-                  <button class="pg-mh" data-pick="${k}" aria-expanded="false"><span class="tic t2">${ic}</span><span class="pg-mt"><b>${l}</b><small>${d}</small></span><i class="pg-radio"></i></button>
-                  <div class="pg-mb">${BODY[k]}</div>
-                </div>`).join("")}
-            </div>
-            <div class="pg-demo">
-              <span><b>Demo result</b><small>Pick what the bank answers</small></span>
-              <div class="seg sm" role="radiogroup" aria-label="Demo result">
-                <button role="radio" data-out="success">${I.check}Success</button><button role="radio" data-out="fail">${I.x}Failure</button>
-              </div>
-            </div>
-            <p class="hint err" id="pgErr"></p>
-            <p class="pg-note">${I.shield}<span>Simulated gateway. No money is charged and no details leave this phone.</span></p>
-          </div>
-          <div class="actbar"><button class="btn" id="pgPay"></button></div>
-          <div class="pg-res" id="pgRes" hidden></div>
-        </section>`);
-      const err = $("#pgErr", root), payBtn = $("#pgPay", root), res = $("#pgRes", root);
-      const radio = (attr, val) => $$(`[data-${attr}]`, root).forEach((b) => { const on = b.dataset[attr] === val; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-      const syncBtn = () => { payBtn.innerHTML = method === "upi" && upiMode === "qr" ? `${I.refresh}Customer has paid · Verify` : `${I.lock}Pay ₹ ${money(amount)}`; };
-      const setM = (k) => {
-        method = k; err.textContent = "";
-        $$(".pg-m", root).forEach((m) => { const on = m.dataset.m === k; m.classList.toggle("on", on); $(".pg-mh", m).setAttribute("aria-expanded", on); });
-        syncBtn();
-      };
-      const setUpi = (m) => { upiMode = m; radio("upim", m); $("#upiId", root).hidden = m !== "id"; $("#upiQr", root).hidden = m !== "qr"; err.textContent = ""; syncBtn(); };
-      $$("[data-pick]", root).forEach((b) => b.addEventListener("click", () => setM(b.dataset.pick)));
-      $$("[data-upim]", root).forEach((b) => b.addEventListener("click", () => setUpi(b.dataset.upim)));
-      $$("[data-out]", root).forEach((b) => b.addEventListener("click", () => { outcome = b.dataset.out; radio("out", outcome); }));
-      $$("[data-upi]", root).forEach((b) => b.addEventListener("click", () => { $("#pgUpi", root).value = "indinet.demo" + b.dataset.upi; err.textContent = ""; }));
-      const chips = (attr, key) => $$(`[data-${attr}]`, root).forEach((b) => b.addEventListener("click", () => {
-        $$(`[data-${attr}]`, root).forEach((x) => x.classList.toggle("on", x === b));
-        pick[key] = b.dataset[attr]; err.textContent = "";
-      }));
-      chips("bank", "bank"); chips("wal", "wal");
-      $("#pgCn", root).addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 "); });
-      $("#pgEx", root).addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 4); e.target.value = d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d; });
-      $("#pgCvv", root).addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, ""); });
-      setM(method); setUpi(upiMode); radio("out", outcome);
-
-      // 10-minute payment session
-      let secs = 600;
-      const timer = setInterval(() => {
-        if (!root.isConnected || finished) return clearInterval(timer);
-        secs -= 1;
-        $("#pgT", root).textContent = `${Math.floor(secs / 60)}:${p2(secs % 60)}`;
-        if (secs <= 60) $("#pgT", root).classList.add("low");
-        if (secs <= 0) { clearInterval(timer); fail("Payment session expired", "Time ran out before the payment was made."); }
-      }, 1000);
-
-      // Leave the gateway and hand the result to the screen that opened it
-      const leave = (r) => {
-        finished = true; clearInterval(timer);
-        const cb = r ? (r.ok ? onPaid : onFail) : null;
-        const after = cb ? cb(r) : null;
-        back();
-        setTimeout(() => { if (typeof after === "function") after(); }, 450);
-      };
-      const result = (ok, label) => ({ ok, txn: "INDP" + String(Date.now()).slice(-10), method: label, amount, order, at: new Date() });
-      function fail(title, why, label = "") {
-        const r = result(false, label);
-        res.hidden = false;
-        res.innerHTML = `<div class="fail-badge">${I.x}</div><b>${esc(title)}</b><small>${esc(why)}</small><small>Ref ${r.txn}</small>
-          <div class="pg-res-btns"><button class="btn" id="pgRetry">${I.refresh}Try again</button><button class="btn ghost" id="pgBack">Back to Indinet Care</button></div>`;
-        const retry = $("#pgRetry", res);
-        if (secs <= 0) retry.hidden = true;
-        retry.addEventListener("click", () => { res.hidden = true; res.innerHTML = ""; });
-        $("#pgBack", res).addEventListener("click", () => leave(r));
-      }
-      // Card: 3-D Secure bank OTP step
-      const bankOtp = () => new Promise((resolve) => {
-        res.hidden = false;
-        res.innerHTML = `
-          <div class="pg-bank">${I.shield}<b>Demo Bank · 3-D Secure</b></div>
-          <small>Enter the OTP sent to the card holder's phone for <b>₹ ${money(amount)}</b> to Indinet Broadband.</small>
-          <label class="field pg-otp" id="bkF"><input id="bkOtp" inputmode="numeric" maxlength="${OTP_LEN}" autocomplete="one-time-code" placeholder="${"•".repeat(OTP_LEN)}" aria-label="Bank OTP" /></label>
-          <small class="pg-mini">Demo OTP: <b>${DEMO_OTP}</b></small>
-          <p class="hint err center" id="bkErr"></p>
-          <div class="pg-res-btns"><button class="btn" id="bkGo">Submit</button><button class="btn ghost" id="bkX">Cancel</button></div>`;
-        const inp = $("#bkOtp", res);
-        inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, "").slice(0, OTP_LEN); });
-        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") $("#bkGo", res).click(); });
-        setTimeout(() => inp.focus(), 100);
-        $("#bkX", res).addEventListener("click", () => { res.hidden = true; res.innerHTML = ""; resolve(false); });
-        $("#bkGo", res).addEventListener("click", () => {
-          if (inp.value !== DEMO_OTP) { shake($("#bkF", res)); $("#bkErr", res).textContent = `Incorrect OTP (demo OTP is ${DEMO_OTP})`; inp.value = ""; return; }
-          resolve(true);
-        });
-      });
-
-      $('[data-pg="cancel"]', root).addEventListener("click", () => openSheet(`
-        <div class="sheet-ic warn">${I.alert}</div>
-        <h3 class="center">Cancel payment?</h3>
-        <p class="sheet-p center">₹ ${money(amount)} for ${esc(purpose)} will not be paid.</p>
-        <div class="btn-row"><button class="btn ghost" data-x>Continue paying</button><button class="btn danger" id="pcYes">Cancel payment</button></div>`, (sh) => {
-        $("[data-x]", sh).addEventListener("click", closeSheet);
-        $("#pcYes", sh).addEventListener("click", () => { closeSheet(); finished = true; clearInterval(timer); setTimeout(() => { back(); toast("Payment cancelled", "error"); }, 280); });
-      }));
-
-      payBtn.addEventListener("click", async () => {
-        if (finished || payBtn.classList.contains("loading")) return;
-        const bad = (msg, box) => { err.textContent = msg; if (box) shake($(box, root)); };
-        let label;
-        if (method === "upi" && upiMode === "id") {
-          if (!/^[\w.-]{2,}@[a-z]{2,}$/i.test($("#pgUpi", root).value.trim())) return bad("Enter a valid UPI ID, e.g. name@bank", "#wUpi");
-          label = "UPI";
-        } else if (method === "upi") label = "UPI QR";
-        else if (method === "card") {
-          const cn = $("#pgCn", root).value.replace(/\s/g, ""), ex = $("#pgEx", root).value, [mm, yy] = ex.split("/").map(Number);
-          if (!/^\d{16}$/.test(cn)) return bad("Enter the 16-digit card number", "#wCn");
-          const now = new Date(), expOk = /^\d{2}\/\d{2}$/.test(ex) && mm >= 1 && mm <= 12 && (2000 + yy > now.getFullYear() || (2000 + yy === now.getFullYear() && mm >= now.getMonth() + 1));
-          if (!expOk) return bad("Enter a valid expiry date (MM/YY)", "#wEx");
-          if (!/^\d{3}$/.test($("#pgCvv", root).value)) return bad("Enter the 3-digit CVV", "#wCvv");
-          if ($("#pgNm", root).value.trim().length < 2) return bad("Enter the name on the card", "#wNm");
-          label = `Card •••• ${cn.slice(-4)}`;
-        } else if (method === "nb") {
-          if (!pick.bank) return bad("Select a bank");
-          label = `Net Banking · ${pick.bank}`;
-        } else {
-          if (!pick.wal) return bad("Select a wallet");
-          label = pick.wal;
-        }
-        err.textContent = "";
-        if (method === "card" && !(await bankOtp())) return;
-        res.hidden = false;
-        res.innerHTML = `<div class="loader-ring"></div><b>${method === "upi" && upiMode === "qr" ? "Checking payment status…" : `Processing ₹ ${money(amount)}…`}</b><small>Please don't close the app (demo)</small>`;
-        await wait(1600);
-        if (!root.isConnected || finished) return;
-        if (outcome === "fail") return fail("Payment failed", "The bank declined this payment (demo). No money was taken.", label);
-        const r = result(true, label);
-        res.innerHTML = `<div class="ok-badge">${I.checkBig}</div><b>Payment successful</b><small>₹ ${money(amount)} · ${esc(label)}</small><small>Transaction ID ${r.txn}</small><small class="pg-redir">Returning to Indinet Care…</small>`;
-        await wait(1500);
-        if (!root.isConnected || finished) return;
-        leave(r);
-      });
+      $("[data-renew]", root).addEventListener("click", () => go("customers", { view: "renewal", days: 7 }));
       return root;
     },
 
@@ -1489,6 +1566,7 @@
                 <span><small>Bound mobile</small><b>${fmtMobile(sess.mobile || DEMO_MOBILE)}</b></span>
                 <span><small>Bound since</small><b>${since}</b></span>
                 <span><small>Office</small><b>${esc(OFFICE.name.replace("INDINET BROADBAND - ", ""))}</b></span>
+                <span><small>Team</small><b id="pTeam">${esc(myTeam())}</b></span>
                 <span><small>Service</small><b>Broadband</b></span>
               </div>
             </div>
@@ -1498,13 +1576,15 @@
               <button role="radio" data-theme-set="dark">${I.moon}Dark</button>
             </div>
             <div class="menu">
-              <button data-m="txns">${I.card}<span>Transaction History</span>${I.chev}</button>
+              <button data-m="plans">${I.wifi}<span>Available Plan</span>${I.chev}</button>
+              <button data-m="team">${I.users}<span>Switch team <small>(demo)</small></span>${I.chev}</button>
               <button data-m="device">${I.phone}<span>Device binding</span>${I.chev}</button>
               <button data-m="reset">${I.refresh}<span>Reset demo sign ups <small id="regN"></small></span>${I.chev}</button>
               <button class="danger" data-act="logout">${I.logout}<span>Logout</span>${I.chev}</button>
             </div>
             <p class="more-note">Indinet Care · Demo build</p>
           </div>
+          ${navHTML("profile")}
         </section>`);
       const syncN = () => { const n = Registry.count(); $("#regN", root).textContent = n ? `(${n})` : ""; };
       syncN();
@@ -1512,7 +1592,13 @@
         const on = b.dataset.themeSet === theme(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
         b.addEventListener("click", () => setTheme(b.dataset.themeSet));
       });
-      $('[data-m="txns"]', root).addEventListener("click", () => go("topup"));
+      $('[data-m="plans"]', root).addEventListener("click", () => go("plans"));
+      // Demo only: try the assignment rule as another team (real app: the team comes from the server)
+      $('[data-m="team"]', root).addEventListener("click", () => pickSheet("Act as which team? (demo)", D.TEAMS, (t) => {
+        state.session.team = t; saveSession();
+        $("#pTeam", root).textContent = t;
+        toast(t === D.SUPPORT_TEAM ? "Customer Support: you can assign cases to anyone (demo)" : `${t}: you can assign cases only within your team (demo)`, "success");
+      }));
       $('[data-m="device"]', root).addEventListener("click", () => openSheet(`
         <div class="sheet-ic">${I.shield}</div>
         <h3 class="center">Device binding</h3>
@@ -1524,6 +1610,7 @@
         toast("Demo sign ups cleared", "success");
         if (mine) { state.session = null; saveSession(); reset("login", {}, "back"); } else syncN();
       }, "Removes every staff account signed up in this browser. The demo account stays."));
+      bindNav(root, "profile");
       return root;
     },
   };
@@ -1532,90 +1619,10 @@
      6. Sheets and flows shared by several screens
      ===================================================================== */
 
-  // Open the Indinet Pay gateway (see SCREENS.payGateway for the options)
-  function payOnline(opts) {
-    closeSheet();
-    const open = () => go("payGateway", Object.assign({ order: "INDO" + String(Date.now()).slice(-8) }, opts));
-    if (animating) setTimeout(open, 360); else open();
-  }
-  // A QR-looking pattern for the UPI QR option (decorative, not a real UPI QR code)
-  function qrSVG(seedText) {
-    const N = 25;
-    let h = 7;
-    for (const ch of String(seedText)) h = (h * 31 + ch.charCodeAt(0)) % 2147483647;
-    const rnd = () => ((h = (h * 48271) % 2147483647) / 2147483647);
-    const finder = (x, y) => `<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x + 1}" y="${y + 1}" width="5" height="5" fill="#fff"/><rect x="${x + 2}" y="${y + 2}" width="3" height="3"/>`;
-    const inFinder = (x, y) => (x < 8 && y < 8) || (x > N - 9 && y < 8) || (x < 8 && y > N - 9);
-    let cells = "";
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!inFinder(x, y) && rnd() < 0.48) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
-    return `<svg class="qr" viewBox="-2 -2 ${N + 4} ${N + 4}" role="img" aria-label="UPI QR code (demo)"><rect x="-2" y="-2" width="${N + 4}" height="${N + 4}" fill="#fff"/><g fill="#0b1e6e">${finder(0, 0)}${finder(N - 7, 0)}${finder(0, N - 7)}${cells}</g></svg>`;
-  }
-
-  // Recharge a customer from the wallet or online (Package Renew / Purchase)
-  function askRecharge(c, p, after, backAfter = false) {
-    openSheet(`
-      <h3>Confirm recharge</h3>
-      <div class="kv">
-        <span><small>Customer</small><b>${esc(c.user)}</b></span>
-        <span><small>Plan</small><b>${p.name}</b></span>
-        <span><small>Speed / Validity</small><b>${p.speed} · ${p.days} days</b></span>
-        <span><small>Wallet balance</small><b>₹ ${money(OFFICE.wallet)}</b></span>
-        <span class="tot"><small>Amount</small><b>₹ ${p.price}</b></span>
-      </div>
-      <button class="btn" id="payPlan">${I.wallet}Pay ₹ ${p.price} from wallet</button>
-      <button class="btn ghost" id="payOn">${I.card}Pay online · UPI / Card / Net Banking</button>
-      <button class="btn ghost" data-x>Cancel</button>`, (sh) => {
-      $("[data-x]", sh).addEventListener("click", closeSheet);
-      const apply = (fromWallet) => {
-        const from = Math.max(Date.now(), c.expiry.getTime());
-        if (fromWallet) OFFICE.wallet = (+OFFICE.wallet - p.price).toFixed(2);
-        Object.assign(c, { plan: p.name, planAt: new Date(), expiry: new Date(from + p.days * 864e5), lastPrice: p.price,
-          status: c.status === "new" ? "new" : "active", ott: true });
-        if (after) after();
-      };
-      const showOk = (paid) => {
-        successSheet("Recharge successful",
-          `${esc(c.user)} is now on <b>${p.name}</b> (₹ ${p.price}).<br/>Valid till ${dmy(c.expiry)} · Status: ${CUST_STATUS[c.status]}<br/>${paid}`,
-          "Done", () => { closeSheet(); if (backAfter) back(); },
-          `<button class="btn ghost" id="rcInv">View invoice</button>`);
-        $("#rcInv").addEventListener("click", () => openInvoice(c));
-        toast("Recharge successful (demo)", "success");
-      };
-      const online = () => payOnline({
-        amount: p.price, purpose: `Recharge ${p.name}`, payer: c.user,
-        onPaid: (r) => { apply(false); return () => showOk(`Paid online · ${esc(r.method)}<br/>Txn ID ${r.txn}`); },
-        onFail: () => () => toast("Payment failed. The plan was not recharged (demo)", "error"),
-      });
-      $("#payOn", sh).addEventListener("click", online);
-      $("#payPlan", sh).addEventListener("click", async () => {
-        if (+OFFICE.wallet < p.price) {
-          openSheet(`
-            <div class="sheet-ic warn">${I.wallet}</div>
-            <h3 class="center">Low wallet balance</h3>
-            <p class="sheet-p center">You need ₹ ${money(p.price)} but the wallet has ₹ ${money(OFFICE.wallet)}.<br/>Top up the wallet, then recharge again.</p>
-            <button class="btn" id="lwT">Top Up wallet</button>
-            <button class="btn ghost" id="lwO">${I.card}Pay ₹ ${p.price} online instead</button>
-            <button class="btn ghost" data-x>Cancel</button>`, (s2) => {
-            $("[data-x]", s2).addEventListener("click", closeSheet);
-            $("#lwO", s2).addEventListener("click", online);
-            $("#lwT", s2).addEventListener("click", () => go("topup"));
-          });
-          return;
-        }
-        closeSheet();
-        showLoader("Processing recharge…");
-        await wait(1100);
-        hideLoader();
-        apply(true);
-        showOk(`Paid from wallet · Balance ₹ ${money(OFFICE.wallet)}`);
-      });
-    });
-  }
-
   // Customer → Invoice (current plan)
   function openInvoice(c) {
     const p = PLANS.find((x) => x.name === c.plan);
-    if (!p) { toast("No invoice yet — recharge a plan first", "error"); return; }
+    if (!p) { toast("No invoice yet — no plan on this account", "error"); return; }
     const amt = c.lastPrice || p.price;
     const gst = +(amt * 0.18 / 1.18).toFixed(2);
     const at = c.planAt || new Date(c.expiry.getTime() - p.days * 864e5);
@@ -1649,103 +1656,24 @@
         <span><small>User Name</small><b>${esc(c.user)}</b></span>
         ${c.type ? `<span><small>Type</small><b>${esc(c.type)}</b></span>` : ""}
         <span><small>Category</small><b>${esc(c.cat)}</b></span>
-        ${c.remarks ? `<span><small>Remarks</small><b>${esc(c.remarks)}</b></span>` : ""}
+        ${caseRemarks(c).length ? `<span><small>Latest remark</small><b>${esc(caseRemarks(c).slice(-1)[0].text)}</b></span>` : ""}
+        <span><small>Remarks</small><b>${caseRemarks(c).length}</b></span>
         <span><small>Created</small><b>${stamp(c.at)}</b></span>
         <span><small>Assigned to</small><b>${c.assigned ? esc(c.to) : "Not assigned"}</b></span>
         <span class="tot"><small>Status</small><b>${CASE_STATUS[c.status]}</b></span>
       </div>
       ${acts}
+      <button class="btn ghost" id="csE">${I.edit}Edit case · remarks, status, assign</button>
       <button class="btn ghost" data-x>Close</button>`, (sh) => {
       const done = (msg) => { closeSheet(); redraw(); toast(msg, "success"); };
       $("[data-x]", sh).addEventListener("click", closeSheet);
+      $("#csE", sh).addEventListener("click", () => go("caseEdit", { id: c.id }));
       const a = $("#csA", sh), w = $("#csW", sh), d = $("#csD", sh);
-      const me = state.session ? `You (${state.session.emp})` : "You";
-      if (a) a.addEventListener("click", () => { Object.assign(c, { assigned: true, mine: true, to: me }); done("Case assigned to you (demo)"); });
-      if (w) w.addEventListener("click", () => { c.status = "wip"; done("Case is Work In Progress (demo)"); });
-      if (d) d.addEventListener("click", () => { c.status = "done"; done("Case completed (demo)"); });
-    });
-  }
-
-  // Home → Payment: collect a payment from a customer
-  function openCollectPayment() {
-    const users = [...D.customers].sort((a, b) => a.user.localeCompare(b.user));
-    openSheet(`
-      <h3>Collect Payment</h3>
-      <div class="form-sec flat">
-        <label class="fl" id="pU"><small>User Name *</small><input id="pUser" list="pUsers" maxlength="30" autocomplete="off" autocapitalize="none" placeholder="Customer user name" /></label>
-        <datalist id="pUsers">${users.map((c) => `<option value="${esc(c.user)}">${esc(c.name)}</option>`).join("")}</datalist>
-        <p class="who" id="pWho" hidden></p>
-        <label class="fl" id="pA"><small>Amount (₹) *</small><input id="pAmt" inputmode="decimal" maxlength="8" placeholder="0.00" /></label>
-        <div class="seg sm" role="radiogroup" aria-label="Payment mode">${["Cash", "UPI", "Card", "Cheque"].map((m, i) => `<button role="radio" data-pm="${m}" class="${i ? "" : "on"}" aria-checked="${!i}">${m}</button>`).join("")}</div>
-        <p class="hint" id="pMode">Cash: record the payment now.</p>
-        <p class="hint err" id="pErr"></p>
-      </div>
-      <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="pGo">Collect</button></div>`, (sh) => {
-      let mode = "Cash";
-      const u = $("#pUser", sh), a = $("#pAmt", sh);
-      const find = () => D.customers.find((c) => c.user.toLowerCase() === u.value.trim().toLowerCase());
-      u.addEventListener("input", () => {
-        const c = find(), who = $("#pWho", sh);
-        who.hidden = !c;
-        if (c) { who.innerHTML = `${I.check}${esc(c.name)} · Balance ₹ ${money(c.balance)}`; if (+c.balance > 0 && !a.value) a.value = c.balance; }
-      });
-      a.addEventListener("input", () => { a.value = a.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"); });
-      $$("[data-pm]", sh).forEach((b) => b.addEventListener("click", () => {
-        mode = b.dataset.pm;
-        $$("[data-pm]", sh).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
-        const online = mode === "UPI" || mode === "Card";
-        $("#pMode", sh).textContent = online ? `${mode}: the customer pays on Indinet Pay${mode === "UPI" ? " (scan the QR code)" : ""}.` : `${mode}: record the payment now.`;
-        $("#pGo", sh).textContent = online ? "Continue to pay" : "Collect";
-      }));
-      $("[data-x]", sh).addEventListener("click", closeSheet);
-      $("#pGo", sh).addEventListener("click", async () => {
-        const c = find(), n = parseFloat(a.value), err = $("#pErr", sh);
-        if (!c) { shake($("#pU", sh)); err.textContent = "Pick a customer user name from the list"; return; }
-        if (!(n >= 1 && n <= 50000)) { shake($("#pA", sh)); err.textContent = "Enter an amount between ₹1 and ₹50,000"; return; }
-        const receipt = () => `Receipt RCPT${String(Date.now()).slice(-8)} sent by SMS to ${maskMobile(c.mobile)}.`;
-        if (mode === "UPI" || mode === "Card") {
-          payOnline({
-            amount: n, purpose: `Payment from ${c.user}`, payer: c.name, method: mode === "UPI" ? "upi" : "card", upiMode: "qr",
-            onPaid: (r) => {
-              c.balance = Math.max(0, +c.balance - n).toFixed(2);
-              return () => successSheet("Payment collected", `₹ ${money(n)} by ${esc(r.method)} from <b>${esc(c.user)}</b>.<br/>Txn ID ${r.txn}<br/>${receipt()}`);
-            },
-            onFail: () => () => toast("Payment failed. Nothing was collected (demo)", "error"),
-          });
-          return;
-        }
-        closeSheet();
-        showLoader("Recording payment…"); await wait(800); hideLoader();
-        c.balance = Math.max(0, +c.balance - n).toFixed(2);
-        successSheet("Payment collected", `₹ ${money(n)} by ${mode} from <b>${esc(c.user)}</b>.<br/>${receipt()}`);
-      });
-    });
-  }
-
-  // ☰ Menu
-  function openMenu() {
-    const sess = state.session || {};
-    const M = [
-      ["cases", I.ticket, "Case Management", "Complaints and requests"],
-      ["customers", I.users, "All Customers", "Search, recharge, invoice"],
-      ["plans", I.doc, "Available Plan", "Broadband plans you can sell"],
-      ["profile", I.user, "Profile", "Employee ID, bound phone, theme"],
-      ["txns", I.card, "Transaction History", "Wallet top ups and payments"],
-      ["commission", I.trend, "OTT Commission", "Your earnings by date"],
-      ["report", I.chart, "Subscriber Report", "Active, expired and online customers"],
-    ];
-    openSheet(`
-      <div class="menu-sheet">
-        <div class="m-head"><span class="av">${initials(staffName(sess))}</span><span><b>${esc(staffName(sess))}</b><small>${esc(sess.emp || "")} · ${fmtMobile(sess.mobile || DEMO_MOBILE)}</small></span>${themeBtn()}</div>
-        <div class="m-list">
-          ${M.map(([k, ic, l, d], i) => `<button class="m-row" data-m="${k}"><span class="tic t${(i % 4) + 1}">${ic}</span><span class="m-t"><b>${l}</b><small>${d}</small></span>${I.chev}</button>`).join("")}
-          <button class="m-row danger" data-act="logout"><span class="tic t5">${I.logout}</span><span class="m-t"><b>Logout</b><small>Sign out of this phone</small></span>${I.chev}</button>
-        </div>
-      </div>`, (sh) => {
-      $$("[data-m]", sh).forEach((b) => b.addEventListener("click", () => {
-        const m = b.dataset.m;
-        go(m === "txns" ? "topup" : m);
-      }));
+      const me = meStaff();
+      const log = (kind, text) => { if (!c.log) c.log = []; c.log.push({ kind, text, by: me.name, at: new Date() }); };
+      if (a) a.addEventListener("click", () => { Object.assign(c, { assigned: true, mine: true, to: `${me.name} - ${me.mobile}`, toEmp: me.emp }); log("assign", `Assigned to ${me.name} (self)`); done("Case assigned to you (demo)"); });
+      if (w) w.addEventListener("click", () => { log("status", `Status changed: ${CASE_STATUS[c.status]} → Work In Progress`); c.status = "wip"; done("Case is Work In Progress (demo)"); });
+      if (d) d.addEventListener("click", () => { log("status", `Status changed: ${CASE_STATUS[c.status]} → Completed`); c.status = "done"; done("Case completed (demo)"); });
     });
   }
 
