@@ -20,11 +20,14 @@
   // Customer account status labels
   const CUST_STATUS = { new: "New - Active", active: "Active", inactive: "Inactive", suspended: "Suspended", expired: "Expired" };
   // Case (ticket) status labels
-  const CASE_STATUS = { open: "Open", wip: "Work In Progress", done: "Completed" };
+  const CASE_STATUS = { open: "Open", wip: "Work In Progress", done: "Completed", closed: "Closed" };
+  // Demo options for Completed status (replace with web portal values later)
+  const RESOLUTION_CODES = ["Cable Replaced", "ONT / Router Rebooted", "Port / OLT Reset", "Signal Restored", "Configuration Fixed", "No Fault Found"];
+  const ROOT_CAUSES = ["Fiber Cut / Damage", "Power Outage", "Customer End Wiring", "CPE Hardware Fault", "OLT / POP Issue", "Bandwidth Congestion"];
 
-  // Create Case: Type → Reason / Category → Sub Category ([] = no sub category)
+  // Create Case: Type → Reason / Category → Sub Category → Sub Sub Category (Problem only, [] = none)
   const CASE_REASONS = {
-    Complaint: {
+    Problem: {
       "Technical Problem": ["Browsing Related", "Slow Browsing", "Static IP Related", "Wi-Fi Range – ONU Issue", "Wi-Fi Range – Wi-Fi Router",
         "Auto Login / Waiting Login Page", "Automatic ONU Reset", "Cable Damaged – Drop Wire", "Cable Damaged – Patch Cord", "Call Drop (VOIP)",
         "CPE Not Working – ONU Issue", "CPE Not Working – GPON / ONU", "CPE Not Working – Wi-Fi Router", "Fibre Cut – Field End"],
@@ -49,6 +52,20 @@
       "App Feedback": [],
     },
   };
+
+  // Optional 3rd-level dropdown for "Problem" only (fetched from the web portal API in production)
+  const CASE_SUB_SUB = {
+    "Browsing Related": ["No Internet", "Specific Sites Not Opening", "DNS / Captive Portal"],
+    "Slow Browsing": ["High Latency", "Packet Loss", "Bandwidth Saturation"],
+    "Wi-Fi Range – ONU Issue": ["Weak Signal in Room", "2.4 GHz Interference", "Hardware Fault"],
+    "Wi-Fi Range – Wi-Fi Router": ["Weak Signal in Room", "2.4 GHz Interference", "Router Placement"],
+    "Area Outage": ["Fiber Break", "OLT / Power Down", "Scheduled Maintenance"],
+    "Frequent Disconnection": ["Optical Power Fluctuation", "Loose Patch Cord", "Router Rebooting"],
+    "High Ping": ["Routing / Peering Issue", "Local Wi-Fi Congestion", "Packet Loss"],
+    "Link Down": ["Fiber Cut", "Port Down", "POP Power Outage"],
+    "Wrong Bill Amount": ["Plan Mismatch", "Tax / GST Difference", "Duplicate Charge"],
+  };
+  const CASE_SUB_SUB_DEFAULT = ["Confirmed at Customer End", "Needs Field Visit", "Escalate to NOC"];
 
   // Value-added services (Customer → Add VAS Plan)
   const VAS = [["Static IP", 199], ["Extra 100 GB data", 149], ["Speed boost +50 Mbps", 99], ["OTT Pack – Basic", 129], ["OTT Pack – Premium", 249], ["Mesh Wi-Fi rental", 150]];
@@ -113,10 +130,10 @@
     wip: ["Called the customer, issue confirmed.", "Technician visiting today between 2–4 PM."],
     done: ["Replaced the patch cord at the customer end.", "Customer confirmed the service is working. Closing the case."],
   };
-  const cases = Array.from({ length: 10 }, (_, k) => {
+  const cases = Array.from({ length: 11 }, (_, k) => {
     const c = customers[(k * 5 + 1) % customers.length];
     const assigned = k % 4 !== 3;
-    const status = !assigned ? "open" : k % 3 === 2 ? "done" : k % 3 === 1 ? "wip" : "open";
+    const status = k === 10 ? "closed" : !assigned ? "open" : k % 3 === 2 ? "done" : k % 3 === 1 ? "wip" : "open";
     const s = STAFF[k % 2];
     const at = new Date(Date.now() - (k * 3 + r() * 2) * DAY - 4e7);
     const t = (h) => new Date(at.getTime() + h * 36e5);
@@ -145,7 +162,7 @@
   ];
 
   window.INDINET_DATA = {
-    PLANS, CUST_STATUS, CASE_STATUS, CASE_REASONS, VAS, ITEMS,
+    PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT, VAS, ITEMS,
     office: { name: "INDINET BROADBAND - KOLKATA ZONE 1", email: "kolkata.zone1@example.com",
       counts: { active: 200, inactive: 1, online: 196, expired: 150, customers: 352 } },
     customers, cases, notifications, STAFF, TEAMS, SUPPORT_TEAM,

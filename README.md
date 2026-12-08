@@ -30,13 +30,15 @@ No Live TV and no personal broadband screens: this app is for staff only.
 
 - **Bottom nav:** Home · Case Management · Profile.
 - **Home:** the Active / Inactive / Online / Expired counts, the Complaints card and four tiles: **Case Creation, New Customer, All Customers, Reports**. (Customer search is on the All Customers screen.)
-  - Complaints card: a glowing ring on the left and Open (red) / WIP (yellow) / Completed (green) buttons on the right. Switching turns the ring once, flips the number and slides a highlight to the picked button.
-- **Case Management:** Work in Progress / Unassigned / Completed / All tabs, a My Case filter and a case sheet (Assign to me → Start work → Mark completed).
-- **Edit Case** (pencil on every case): add remarks (all are kept in a timeline), change status (Open / WIP / Completed) and assign to another staff member.
+  - Complaints card: a glowing ring on the left and Open (red) / WIP (yellow) / Completed (green) / Closed (deep green) buttons on the right. Switching turns the ring once, flips the number and slides a highlight to the picked button.
+- **Case Management:** Work in Progress / Unassigned / Completed / Closed / All tabs, live search across all case fields, a My Case filter and a case sheet (Assign to me → Start work → Mark completed).
+- **Edit Case** (pencil on every case): add remarks (all are kept in a timeline), change status (Open / WIP / Completed / Closed) and assign to another staff member.
+  - Marking **Completed** requires **Resolution Code**, **Root Cause**, and **Remarks (min 20 characters)**; a Completed case can still change status.
+  - Marking **Closed** requires **Remarks (min 20 characters)** and is only allowed once the case is **Completed** (Open/WIP cases cannot be closed directly); once **Closed**, status and assignee are locked (remarks can still be added).
   - **Team rule:** staff can assign a case only to members of their own team (Field, Network, Billing). **Customer Support can assign to anyone.** The server must enforce the same rule. Profile has a demo "Switch team" to try each team; the demo account starts in the Field Team.
-- **Create Case:** User Name (fills mobile and email) → Type → Reason → Sub Category → Remarks.
+- **Create Case:** User Name (fills mobile and email) → Type (`Problem` / `Request` / `Feedback`) → Reason → Sub Category (optional) → Sub Sub Category (optional, `Problem` only; portal-driven in production) → Remarks.
 - **Customers:** tabs, search, an A–Z index, ⚙ select → Invoice, ⓘ details, and + → Create Customer.
-- **Customer Details:** plan, OTT, contact, a Device card, MAC Reset (optional remarks) and Documents. Bottom bar: Case / Invoice.
+- **Customer Details:** plan, OTT, contact, a Device card (shows IP & basic details if the customer uses their own router, and clicking it shows "Not our router"), MAC Reset (optional remarks) and Documents. Bottom bar: Create Case.
 - **Device Details (view only):** status, signal, speed, temperature, a **Ping test**, and Overview / Performance / Connected / Wi-Fi / WAN & LAN tabs.
 - **Other screens:** Invoice (with GST), Subscriber Report, Available Plan, Notifications, Profile (Employee ID, bound phone, theme, Available Plan, device binding, logout).
 

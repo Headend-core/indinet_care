@@ -23,7 +23,7 @@
   const RESEND_SECS = 30;
 
   const D = window.INDINET_DATA;
-  const { PLANS, CUST_STATUS, CASE_STATUS, CASE_REASONS } = D;
+  const { PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT } = D;
   const OFFICE = D.office;
 
   // Inline stroke icons (24×24)
@@ -345,7 +345,8 @@
     const hex = () => Math.floor(r() * 256).toString(16).padStart(2, "0").toUpperCase();
     const on = !!c.online;
     const MODELS = [["INDINET-AX3000", "XPON ONT + Wi-Fi 6 router (AX3000)"], ["INDINET-ONT-200", "XPON ONT + Wi-Fi 5 router (AC1200)"], ["INDINET-ONT-110", "GPON ONT + Wi-Fi 4 router (N300)"]];
-    const [model, kind] = pick(MODELS);
+    const ownRouter = c.id % 4 === 2;   // ~25% of demo customers use their own ONT / router (not Indinet)
+    const [model, kind] = ownRouter ? ["Customer Own Router", "Third-party ONT / router (not Indinet)"] : pick(MODELS);
     const ssid = `Indinet_${c.user.split(/[_.-]/)[0].replace(/^./, (x) => x.toUpperCase())}`;
     const HOSTS = [["Living-Room-TV", "5G"], ["Android-Phone", "5G"], ["iPhone", "5G"], ["Work-Laptop", "2G"], ["Smart-Speaker", "2G"],
       ["Set-top-Box", "LAN"], ["Desktop-PC", "LAN"], ["Tablet", "5G"], ["Printer", "2G"], ["CCTV-Camera", "2G"]];
@@ -361,7 +362,8 @@
     const usage7 = Array.from({ length: 7 }, () => [+(0.6 + r() * 6).toFixed(1), +(0.1 + r() * 0.9).toFixed(1)]);
     const weak = rx < -25;
     c.dev = {
-      model, kind, brand: "Indinet Fiber", serial: `INF${model.replace(/\D/g, "").slice(0, 4)}${String(c.mobile).slice(-6)}`,
+      isIndinet: !ownRouter,
+      model, kind, brand: ownRouter ? "Third-party" : "Indinet Fiber", serial: ownRouter ? "—" : `INF${model.replace(/\D/g, "").slice(0, 4)}${String(c.mobile).slice(-6)}`,
       fw: `V3.${1 + Math.floor(r() * 3)}.${10 + Math.floor(r() * 30)}`, hw: `HW ${pick(["v1.2", "v2.0", "v2.1"])}`,
       mac: `0C:5A:C4:${hex()}:${hex()}:${hex()}`, on, clients,
       wanIp: on ? `100.64.${Math.floor(r() * 250)}.${2 + Math.floor(r() * 250)}` : "—", gateway: "100.64.0.1", dns: "103.21.58.10 · 8.8.8.8",
@@ -638,7 +640,7 @@
     dash() {
       const sess = state.session || {};
       const C = OFFICE.counts;
-      const CMP = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"]];   // red / yellow / green
+      const CMP = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"], ["closed", "Closed"]];   // red / yellow / green / deep green
       let cst = "open";
       const h = new Date().getHours();
       const hello = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
@@ -691,7 +693,7 @@
       };
       const drawCmp = () => {
         const n = D.cases.filter((c) => c.status === cst).length;
-        const label = { open: "Open", wip: "In Progress", done: "Completed" }[cst];
+        const label = { open: "Open", wip: "In Progress", done: "Completed", closed: "Closed" }[cst];
         const nEl = $("#cmpN", root), lEl = $("#cmpL", root), face = $("#cmpF", root), ring = $(".cmp-ring", root);
         $("#cmpCard", root).className = `card cmp-card st-${cst}`;
         const still = first || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -720,7 +722,7 @@
       $$("[data-go]", root).forEach((b) => b.addEventListener("click", () => {
         const g = b.dataset.go;
         if (g === "search") go("customers", { focus: true });
-        else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : "all", status: cst === "open" ? "open" : "" });
+        else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : cst === "closed" ? "closed" : "all", status: cst === "open" ? "open" : "" });
         else if (g === "report") go("report");
         else if (g === "newCase") go("newCase");
         else if (g === "createCustomer") go("createCustomer");
@@ -732,18 +734,19 @@
       return root;
     },
 
-    /* ---- Case Management: Work in Progress / Unassigned / Completed / All ---- */
-    cases({ tab = "wip", status = "", mine = false } = {}) {
+    /* ---- Case Management: Work in Progress / Unassigned / Completed / Closed / All ---- */
+    cases({ tab = "wip", status = "", mine = false, q = "" } = {}) {
       // Remember tab / filters in this screen's stack entry, so Back from Edit Case returns to the same view
       const here = stack[stack.length - 1];
-      const remember = () => { here.params = { tab, status, mine }; };
-      const TABS = [["wip", "Work in Progress"], ["unassigned", "Unassigned"], ["completed", "Completed"], ["all", "All"]];
+      const remember = () => { here.params = { tab, status, mine, q }; };
+      const TABS = [["wip", "Work in Progress"], ["unassigned", "Unassigned"], ["completed", "Completed"], ["closed", "Closed"], ["all", "All"]];
       const root = el(`
         <section class="app" data-screen="cases">
           ${subHead("Case Management")}
           <div class="tabs" role="tablist">
             ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
           </div>
+          <label class="search">${I.search}<input id="cq" type="search" value="${esc(q)}" placeholder="Search by ID, name, user, status, staff, remarks…" aria-label="Search cases" /></label>
           <div class="casebar">
             <label class="check"><input type="checkbox" id="mine" ${mine ? "checked" : ""} /><span>My Case</span></label>
             <button class="chip" id="stChip" ${status ? "" : "hidden"} aria-label="Remove status filter">Status: ${CASE_STATUS[status] || ""} ${I.x}</button>
@@ -755,16 +758,23 @@
           ${navHTML("cases")}
         </section>`);
       const inTab = (c) => (!status || c.status === status) &&
-        (tab === "all" || (tab === "wip" ? c.status === "wip" : tab === "unassigned" ? !c.assigned : c.status === "done"));
+        (tab === "all" || (tab === "wip" ? c.status === "wip" : tab === "unassigned" ? !c.assigned : tab === "closed" ? c.status === "closed" : c.status === "done"));
+      const caseHay = (c) => [
+        c.id, c.cust, c.user, c.mobile, c.email, c.cat, c.type, c.reason, c.sub, c.subSub,
+        c.status, CASE_STATUS[c.status], c.assigned ? c.to : "Not assigned unassigned", c.toEmp,
+        c.resolutionCode, c.rootCause, c.remarks, stamp(c.at),
+        ...(c.log || []).flatMap((e) => [e.text, e.by]),
+      ].filter(Boolean).join(" ").toLowerCase();
       $("#stChip", root).addEventListener("click", (e) => { status = ""; e.currentTarget.hidden = true; draw(); });
       const draw = () => {
         remember();
-        const list = D.cases.filter((c) => inTab(c) && (!mine || c.mine));
+        const qq = q.trim().toLowerCase();
+        const list = D.cases.filter((c) => inTab(c) && (!mine || c.mine) && (qq.length < 2 || caseHay(c).includes(qq)));
         $("#cnt", root).textContent = `${list.length} case${list.length === 1 ? "" : "s"}`;
         $("#list", root).innerHTML = list.length
           ? list.map((c) => `
             <div class="card case">
-              <div class="case-h"><b>${c.id}</b><span class="cs cs-${c.status}">${CASE_STATUS[c.status]}</span><button class="ic-btn sm" data-case="${c.id}" aria-label="View case ${c.id}">${I.eye}</button><button class="ic-btn sm" data-edit="${c.id}" aria-label="Edit case ${c.id}">${I.edit}</button></div>
+              <div class="case-h"><b>${c.id}</b><span class="cs cs-${c.status}">${CASE_STATUS[c.status]}</span><button class="ic-btn sm" data-case="${c.id}" aria-label="View case ${c.id}">${I.eye}</button>${c.status !== "closed" ? `<button class="ic-btn sm" data-edit="${c.id}" aria-label="Edit case ${c.id}">${I.edit}</button>` : ""}</div>
               <div class="case-g">
                 <span>${I.user}${esc(c.cust)}</span>
                 <span>${I.calendar}${stamp(c.at)}</span>
@@ -773,7 +783,7 @@
                 <span class="full">${I.alert}${esc(c.cat)}<em class="rm-count">${I.doc}${caseRemarks(c).length}</em></span>
               </div>
             </div>`).join("")
-          : `<div class="empty">${I.ticket}<b>No case found</b><p>Try another tab${mine ? " or untick My Case" : ""}.</p></div>`;
+          : `<div class="empty">${I.ticket}<b>No case found</b><p>Try another tab${qq.length >= 2 ? ", search term" : ""}${mine ? " or untick My Case" : ""}.</p></div>`;
         $$("[data-case]", root).forEach((b) => b.addEventListener("click", () => openCaseSheet(D.cases.find((c) => c.id === b.dataset.case), draw)));
         $$("[data-edit]", root).forEach((b) => b.addEventListener("click", () => go("caseEdit", { id: b.dataset.edit })));
         $$("[data-copy]", root).forEach((b) => b.addEventListener("click", () => {
@@ -786,6 +796,7 @@
         $$("[data-tab]", root).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
         draw();
       }));
+      $("#cq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
       $("#mine", root).addEventListener("change", (e) => { mine = e.target.checked; draw(); });
       const fab = $("#fab", root), dial = $("#dial", root);
       const toggleDial = (open) => { dial.hidden = !open; fab.classList.toggle("open", open); fab.setAttribute("aria-expanded", open); };
@@ -796,7 +807,7 @@
       return root;
     },
 
-    /* ---- Create Case: User Name → Type → Reason → Sub Category → Remarks ---- */
+    /* ---- Create Case: User Name → Type → Reason → Sub Category → Sub Sub Category (Problem) → Remarks ---- */
     newCase({ user = "" } = {}) {
       const users = [...D.customers].sort((a, b) => a.user.localeCompare(b.user));
       const opt = (a) => a.map((x) => `<option>${esc(x)}</option>`).join("");
@@ -821,6 +832,7 @@
               <h5>Select Case Reason</h5>
               <label class="fl" id="fRsn"><small>Reason / Category *</small><select id="cRsn"></select></label>
               <label class="fl" id="fSub" hidden><small>Sub Category (optional)</small><select id="cSub"></select></label>
+              <label class="fl" id="fSubSub" hidden><small>Sub Sub Category (optional)</small><select id="cSubSub"></select></label>
             </div>
             <div class="card form-sec" id="sRem" hidden>
               <h5>Remarks</h5>
@@ -847,13 +859,22 @@
         V("#sRsn").hidden = !t;
         V("#cRsn").innerHTML = `<option value="">Select Reason</option>${t ? opt(Object.keys(CASE_REASONS[t])) : ""}`;
         V("#fSub").hidden = true; V("#cSub").innerHTML = "";
+        V("#fSubSub").hidden = true; V("#cSubSub").innerHTML = "";
         V("#sRem").hidden = true;
       });
       V("#cRsn").addEventListener("change", () => {
         const subs = (CASE_REASONS[V("#cType").value] || {})[V("#cRsn").value] || [];
         V("#fSub").hidden = !subs.length;
         V("#cSub").innerHTML = subs.length ? `<option value="">Select Sub Category</option>${opt(subs)}` : "";
+        V("#fSubSub").hidden = true; V("#cSubSub").innerHTML = "";
         V("#sRem").hidden = !V("#cRsn").value;
+      });
+      V("#cSub").addEventListener("change", () => {
+        const isProblem = V("#cType").value === "Problem";
+        const sub = V("#cSub").value;
+        const subSubs = isProblem && sub ? (CASE_SUB_SUB[sub] || CASE_SUB_SUB_DEFAULT) : [];
+        V("#fSubSub").hidden = !subSubs.length;
+        V("#cSubSub").innerHTML = subSubs.length ? `<option value="">Select Sub Sub Category</option>${opt(subSubs)}` : "";
       });
       digitsOnly(V("#cMob"), 10);
       V("#cGo").addEventListener("click", async () => {
@@ -862,7 +883,7 @@
         const err = V("#cErr");
         const fail = (box, msg) => { shake(V(box)); err.textContent = msg; toast(msg, "error"); };
         const c = findUser(), mob = V("#cMob").value, mail = V("#cMail").value.trim();
-        const type = V("#cType").value, rsn = V("#cRsn").value, sub = V("#cSub").value, rem = V("#cRem").value.trim();
+        const type = V("#cType").value, rsn = V("#cRsn").value, sub = V("#cSub").value, subSub = V("#cSubSub").value, rem = V("#cRem").value.trim();
         if (!V("#cUser").value.trim()) return fail("#fUser", "Enter the customer's user name");
         if (!c) return fail("#fUser", "No broadband customer with this user name");
         if (mob && !isMobile(mob)) return fail("#fMob", "Mobile must be 10 digits starting with 6–9");
@@ -875,8 +896,8 @@
         await wait(800);
         setLoading(btn, false);
         const id = "TKT45" + String(Date.now()).slice(-5);
-        D.cases.unshift({ id, cust: c.name, user: c.user, cat: sub ? `${rsn} · ${sub}` : rsn, status: "open", assigned: false, mine: false, to: "",
-          at: new Date(), type, reason: rsn, sub, remarks: rem, mobile: mob, email: mail, toEmp: "",
+        D.cases.unshift({ id, cust: c.name, user: c.user, cat: [rsn, sub, subSub].filter(Boolean).join(" · "), status: "open", assigned: false, mine: false, to: "",
+          at: new Date(), type, reason: rsn, sub, subSub, remarks: rem, mobile: mob, email: mail, toEmp: "",
           log: [{ kind: "created", text: "Case created", by: meStaff().name, at: new Date() }, { kind: "remark", text: rem, by: meStaff().name, at: new Date() }] });
         if (stack.length > 1 && stack[stack.length - 2].name === "cases") stack[stack.length - 2].params = { tab: "unassigned" };
         successSheet("Case created", `Case <b>${id}</b> for ${esc(c.user)} is now <b>Open</b> and waiting in <b>Unassigned</b>.`, "Done", () => { closeSheet(); back(); },
@@ -904,8 +925,9 @@
       // the current assignee may be in another team: show them, but they cannot be picked again
       const cur = STAFF.find((s) => s.emp === c.toEmp);
       const curOther = cur && !allowed.includes(cur) ? `<option value="${cur.emp}" disabled>${esc(cur.name)} · ${esc(cur.team)} (other team)</option>` : "";
-      const ST = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"]];
+      const ST = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"], ["closed", "Closed"]];
       let st = c.status, to = c.toEmp || (c.assigned ? "?" : "");
+      const optList = (a, val) => a.map((x) => `<option value="${esc(x)}"${x === val ? " selected" : ""}>${esc(x)}</option>`).join("");
       const root = el(`
         <section class="app" data-screen="case-edit">
           ${subHead(`Edit ${c.id}`, `<span class="cs cs-${c.status}" id="ceBadge">${CASE_STATUS[c.status]}</span>`, esc(c.cat))}
@@ -921,6 +943,17 @@
               <div class="cmp-btns ce-st" role="radiogroup" aria-label="Case status">
                 ${ST.map(([k, l]) => `<button role="radio" data-st="${k}" class="cb-${k}"><span>${l}</span></button>`).join("")}
               </div>
+              <p class="ce-rule" id="ceCloseHint" hidden>${I.alert}<span>Complete the case first before closing it.</span></p>
+              <div id="ceDoneF" hidden>
+                <label class="fl" id="ceResF"><small>Resolution Code *</small><select id="ceRes"><option value="">Select Resolution Code</option>${optList(RESOLUTION_CODES, c.resolutionCode || "")}</select></label>
+                <label class="fl" id="ceRootF"><small>Root Cause *</small><select id="ceRoot"><option value="">Select Root Cause</option>${optList(ROOT_CAUSES, c.rootCause || "")}</select></label>
+              </div>
+              <div id="ceCloseRemF" hidden>
+                <label class="fl"><small>Completion / Closure Remarks * (min 20 characters)</small>
+                  <textarea id="ceCloseRem" rows="3" maxlength="300" placeholder="Describe the fix or closure reason (at least 20 characters)…"></textarea>
+                </label>
+                <small class="ce-rcnt" id="ceCloseCnt">0/20 min</small>
+              </div>
               <h5 class="ce-h5">Assigned to</h5>
               <label class="fl" id="ceToF"><select id="ceTo" aria-label="Assign to">
                 <option value="">Not assigned</option>
@@ -930,6 +963,7 @@
               </select></label>
               <p class="ce-who" id="ceWho"></p>
               <p class="ce-rule" id="ceRule">${I.users}<span>${isSupport ? "Customer Support can assign to any team" : `You can assign only to <b>${esc(me.team)}</b> members`}</span></p>
+              <p class="ce-rule ce-locked" id="ceLocked" hidden>${I.alert}<span>This case is <b>Closed</b>. Status cannot be changed, but you can still add remarks below.</span></p>
               <p class="hint err" id="ceErr"></p>
               <button class="btn" id="ceSave" disabled><span class="lbl">Save changes</span></button>
             </div>
@@ -943,11 +977,28 @@
         </section>`);
       const V = (s) => $(s, root);
       const sel = V("#ceTo"), save = V("#ceSave"), err = V("#ceErr"), rem = V("#ceRem");
+      const resSel = V("#ceRes"), rootSel = V("#ceRoot"), closeRem = V("#ceCloseRem");
       sel.value = to;
       const staffOf = (emp) => STAFF.find((s) => s.emp === emp);
-      const changed = () => st !== c.status || to !== (c.toEmp || (c.assigned ? "?" : ""));
+      const needsClosureRem = () => st !== c.status && (st === "done" || st === "closed");
+      const changed = () => c.status !== "closed" && (st !== c.status || to !== (c.toEmp || (c.assigned ? "?" : "")) || (st === "done" && (resSel.value !== (c.resolutionCode || "") || rootSel.value !== (c.rootCause || ""))));
       const sync = () => {
-        $$("[data-st]", root).forEach((b) => { const on = b.dataset.st === st; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+        const locked = c.status === "closed";
+        $$("[data-st]", root).forEach((b) => {
+          const on = b.dataset.st === st;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-checked", on);
+          b.disabled = locked || (b.dataset.st === "closed" && c.status !== "done");
+        });
+        V("#ceCloseHint").hidden = locked || c.status === "done";
+        sel.disabled = locked;
+        resSel.disabled = locked;
+        rootSel.disabled = locked;
+        V("#ceDoneF").hidden = locked || st !== "done";
+        V("#ceCloseRemF").hidden = locked || !needsClosureRem();
+        V("#ceLocked").hidden = !locked;
+        V("#ceRule").hidden = locked;
+        save.hidden = locked;
         const s = staffOf(to);
         V("#ceWho").innerHTML = s ? `${I.phone}${esc(s.name)} · ${s.mobile}${s.emp === me.emp ? " (you)" : ` · ${esc(s.team)}`}` : "";
         save.disabled = !changed();
@@ -969,8 +1020,11 @@
         V("#ceBadge").textContent = CASE_STATUS[c.status];
       };
       const addRemark = (text) => c.log.push({ kind: "remark", text, by: me.name, at: new Date() });
-      $$("[data-st]", root).forEach((b) => b.addEventListener("click", () => { st = b.dataset.st; sync(); }));
+      $$("[data-st]", root).forEach((b) => b.addEventListener("click", () => { if (b.disabled) return; st = b.dataset.st; sync(); }));
       sel.addEventListener("change", () => { to = sel.value; sync(); });
+      resSel.addEventListener("change", sync);
+      rootSel.addEventListener("change", sync);
+      closeRem.addEventListener("input", () => { V("#ceCloseCnt").textContent = `${closeRem.value.trim().length}/20 min`; });
       rem.addEventListener("input", () => { V("#ceCnt").textContent = `${rem.value.length}/300`; });
       V("#ceAdd").addEventListener("click", () => {
         const t = rem.value.trim();
@@ -981,8 +1035,19 @@
         toast("Remark added (demo)", "success");
       });
       save.addEventListener("click", async () => {
-        if (save.classList.contains("loading") || !changed()) return;
-        if (st !== "open" && !to) { shake(V("#ceToF")); err.textContent = "Assign the case to a staff member before moving it to WIP or Completed"; return; }
+        if (c.status === "closed" || save.classList.contains("loading") || !changed()) return;
+        if (st === "closed" && c.status !== "done") { err.textContent = "Complete the case first before closing it"; return; }
+        if (st !== "open" && !to) { shake(V("#ceToF")); err.textContent = "Assign the case to a staff member before moving it to WIP, Completed or Closed"; return; }
+        if (st === "done") {
+          if (!resSel.value) { shake(V("#ceResF")); err.textContent = "Select a Resolution Code"; return; }
+          if (!rootSel.value) { shake(V("#ceRootF")); err.textContent = "Select a Root Cause"; return; }
+        }
+        const cRem = closeRem.value.trim();
+        if (needsClosureRem() && cRem.length < 20) {
+          shake(V("#ceCloseRemF"));
+          err.textContent = `Write at least 20 characters in remarks before marking as ${CASE_STATUS[st]}`;
+          return;
+        }
         const pick = staffOf(to);
         if (to !== (c.toEmp || (c.assigned ? "?" : "")) && pick && pick.emp !== me.emp && !canAssignTo(pick)) {   // same rule as the list (the server must check it too)
           shake(V("#ceToF")); err.textContent = `You can assign only within ${me.team}`; return;
@@ -997,9 +1062,18 @@
           if (s) Object.assign(c, { assigned: true, to: `${s.name} - ${s.mobile}`, toEmp: s.emp, mine: s.emp === me.emp });
           else if (to === "") Object.assign(c, { assigned: false, to: "", toEmp: "", mine: false });
         }
+        if (st === "done") {
+          c.resolutionCode = resSel.value;
+          c.rootCause = rootSel.value;
+        }
         if (st !== c.status) {
-          c.log.push({ kind: "status", text: `Status changed: ${CASE_STATUS[c.status]} → ${CASE_STATUS[st]}`, by: me.name, at: new Date(now.getTime() + 1) });
+          const extra = st === "done" ? ` · ${c.resolutionCode} / ${c.rootCause}` : "";
+          c.log.push({ kind: "status", text: `Status changed: ${CASE_STATUS[c.status]} → ${CASE_STATUS[st]}${extra}`, by: me.name, at: new Date(now.getTime() + 1) });
           c.status = st;
+        }
+        if (cRem.length >= 20) {
+          c.log.push({ kind: "remark", text: cRem, by: me.name, at: new Date(now.getTime() + 2) });
+          closeRem.value = ""; V("#ceCloseCnt").textContent = "0/20 min";
         }
         const t = rem.value.trim();   // a remark typed but not added yet is saved too
         if (t.length >= 3) { addRemark(t); rem.value = ""; V("#ceCnt").textContent = "0/300"; }
@@ -1194,8 +1268,7 @@
           ${subHead("Customer Details")}
           <div class="scroll pad" id="cdBody"></div>
           <div class="actbar">
-            <button class="btn ghost sm" data-b="case">${I.ticket}Case</button>
-            <button class="btn ghost sm" data-b="invoice">${I.doc}Invoice</button>
+            <button class="btn ghost sm" data-b="case">${I.ticket}Create Case</button>
           </div>
         </section>`);
       const draw = () => {
@@ -1228,8 +1301,11 @@
           <h4 class="sec-h">Device</h4>
           <button class="card cd-dev" data-a="device">
             <span class="tic t1">${I.router}</span>
-            <span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? `Online · up ${dur(Date.now() - d.bootAt)}` : `Offline · last seen ${ago(d.lastSeen)}`}</small>
-            <small>Signal <b class="sg-${sg[1]}">${sg[0]}</b> · ${d.on ? `${d.rx.toFixed(2)} dBm · ${d.clients.filter((x) => x.on).length} devices connected` : "no live data"}</small></span>
+            ${d.isIndinet
+              ? `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? `Online · up ${dur(Date.now() - d.bootAt)}` : `Offline · last seen ${ago(d.lastSeen)}`}</small>
+                <small>Signal <b class="sg-${sg[1]}">${sg[0]}</b> · ${d.on ? `${d.rx.toFixed(2)} dBm · ${d.clients.filter((x) => x.on).length} devices connected` : "no live data"}</small></span>`
+              : `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? "Online" : "Offline"} · IP ${esc(d.wanIp)}</small>
+                <small>${esc(d.wanType)} · MAC ${esc(c.mac === "Not bound" ? d.mac : c.mac)}</small></span>`}
             ${I.chev}
           </button>`; })()}
           ${G.map(([h, items]) => `
@@ -1273,9 +1349,24 @@
             pickSheet("Upload which document?", pending, (n) => { c.docs.find((d) => d[0] === n)[1] = true; busy("Uploading…", `${n} uploaded (demo)`); });
           });
         }),
-        device: () => go("device", { id: c.id }),
+        device: () => {
+          const d = devOf(c);
+          if (d.isIndinet) { go("device", { id: c.id }); return; }
+          openSheet(`
+            <h3>Not our router</h3>
+            <p class="sh-p">This customer uses their own ONT / router, so Indinet device telemetry (signal, Wi-Fi, connected devices) is not available.</p>
+            <div class="kv">
+              <span><small>Status</small><b>${d.on ? "Online" : "Offline"}</b></span>
+              <span><small>WAN IP</small><b>${esc(d.wanIp)}</b></span>
+              <span><small>Connection</small><b>${esc(d.wanType)}</b></span>
+              <span><small>Gateway</small><b>${esc(d.gateway)}</b></span>
+              <span><small>MAC</small><b>${esc(c.mac === "Not bound" ? d.mac : c.mac)}</b></span>
+            </div>
+            <button class="btn ghost" data-x>Close</button>`, (sh) => {
+            $("[data-x]", sh).addEventListener("click", closeSheet);
+          });
+        },
       };
-      $('[data-b="invoice"]', root).addEventListener("click", () => openInvoice(c));
       $('[data-b="case"]', root).addEventListener("click", () => go("newCase", { user: c.user }));
       draw();
       return root;
@@ -1520,7 +1611,7 @@
       const max = Math.max(...st.map((x) => x[2]));
       const byPlan = PLANS.map((p) => [p.name.replace("INDINET_", ""), D.customers.filter((c) => c.plan === p.name).length]);
       const pmax = Math.max(1, ...byPlan.map((x) => x[1]));
-      const cs = ["open", "wip", "done"].map((k) => [CASE_STATUS[k], D.cases.filter((c) => c.status === k).length, k]);
+      const cs = ["open", "wip", "done", "closed"].map((k) => [CASE_STATUS[k], D.cases.filter((c) => c.status === k).length, k]);
       const csTot = Math.max(1, cs.reduce((n, x) => n + x[1], 0));
       const root = el(`
         <section class="app" data-screen="report">
@@ -1663,11 +1754,12 @@
         <span class="tot"><small>Status</small><b>${CASE_STATUS[c.status]}</b></span>
       </div>
       ${acts}
-      <button class="btn ghost" id="csE">${I.edit}Edit case · remarks, status, assign</button>
+      ${c.status !== "closed" ? `<button class="btn ghost" id="csE">${I.edit}Edit case · remarks, status, assign</button>` : ""}
       <button class="btn ghost" data-x>Close</button>`, (sh) => {
       const done = (msg) => { closeSheet(); redraw(); toast(msg, "success"); };
       $("[data-x]", sh).addEventListener("click", closeSheet);
-      $("#csE", sh).addEventListener("click", () => go("caseEdit", { id: c.id }));
+      const eBtn = $("#csE", sh);
+      if (eBtn) eBtn.addEventListener("click", () => go("caseEdit", { id: c.id }));
       const a = $("#csA", sh), w = $("#csW", sh), d = $("#csD", sh);
       const me = meStaff();
       const log = (kind, text) => { if (!c.log) c.log = []; c.log.push({ kind, text, by: me.name, at: new Date() }); };
