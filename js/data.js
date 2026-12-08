@@ -81,18 +81,52 @@
   // GET /customers — customers in the staff member's area
   const PEOPLE = ["Ankit Sen", "Bittu Karmakar", "Chandan Pal", "Dipika Roy", "Ershad Ali", "Farhan Khan", "Gargi Basu",
     "Hiran Das", "Ishita Ghosh", "Joy Mukherjee", "Kaushik Dey", "Lopa Saha", "Manas Paul", "NOC Office", "Payel Nandi",
-    "Rupam Sarkar", "Sayan Bose", "Tanmoy Kar", "Urmila Jana", "Vikram Singh"];
-  const ST = ["active", "new", "active", "inactive", "active", "expired", "active", "suspended", "new", "active",
-    "active", "expired", "active", "active", "suspended", "active", "expired", "active", "active", "inactive"];
+    "Rupam Sarkar", "Sayan Bose", "Tanmoy Kar", "Urmila Jana", "Vikram Singh",
+    "Arjun Mondal", "Brishti Roy", "Debasis Das", "Moumita Sen", "Subhajit Pal"];
+  const ST = [
+    "active", "inactive", "suspended", "active", "expired",
+    "inactive", "suspended", "active", "expired", "suspended",
+    "suspended", "active", "inactive", "suspended", "active",
+    "new", "active", "expired", "new", "inactive",
+    "active", "expired", "new", "active", "suspended",
+  ];
   const EXP = [0, 2, 5, 9, 14, 21, 26, 40, 55, 70];   // days until expiry (drives "Expiring soon")
+  const LCOS = [
+    ["LCO1001", "Partner1001"],
+    ["LCO1002", "Partner1002"],
+    ["LCO1003", "Partner1003"],
+    ["LCO1004", "Partner1004"],
+    ["LCO1005", "Partner1005"],
+  ];
+  // 7-month box history (Jun..Dec; Dec = current month computed directly from customers so counts always match)
+  const MONTHS = ["Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // Accepted proof options for KYC Identity Proof & Address Proof
+  const KYC_PROOFS = ["Licence", "Aadhar Card", "PAN", "Electricity Bill", "Ration Card", "BSNL LL Bill", "Passport Number", "Voter ID"];
+  const KYC_ID_OPTIONS = KYC_PROOFS;
+  const KYC_ADDR_OPTIONS = KYC_PROOFS;
+
   const customers = PEOPLE.map((name, i) => {
     const status = ST[i];
     const days = status === "expired" ? -(1 + Math.floor(r() * 20)) : status === "active" || status === "new" ? EXP[i % EXP.length] : 60;
     const first = name.split(" ")[0].toLowerCase();
+    const [lcoCode, lcoName] = LCOS[i % LCOS.length];
+    const noKyc = i % 4 === 3;   // ~25% have no KYC uploaded (highlighted red in KYC tab)
+    const kyc = noKyc
+      ? { identity: null, address: null, photo: null, others: null }
+      : {
+          identity: { type: KYC_ID_OPTIONS[i % 3], number: `ID${1040 + i * 73}`, file: "id_proof.pdf", verified: true },
+          address: r() < 0.75 ? { type: KYC_ADDR_OPTIONS[i % 3], number: `AD${2080 + i * 41}`, file: "addr_proof.pdf", verified: true } : null,
+          photo: { file: "passport_photo.jpg", verified: true },
+          others: r() < 0.6 ? { file: "caf_form.pdf", verified: true } : null,
+        };
+    const packPurchasedAt = new Date(Date.now() - (5 + Math.floor(r() * 25)) * DAY);
+    const expiredAt = new Date(Date.now() - (2 + Math.floor(r() * 25)) * DAY);
+    const suspendedAt = new Date(Date.now() - (3 + Math.floor(r() * 20)) * DAY);
     return {
-      id: i + 1, name, title: i % 3 === 1 ? "Mrs" : "Mr",
+      id: i + 1, userId: `USR${1001 + i}`, name, title: i % 3 === 1 ? "Mrs" : "Mr",
       user: name === "NOC Office" ? "noc_office_test" : `${first}_${pick(["ftth", "fiber", "bb", "home"])}${i}`,
-      mobile: "90001" + digits(5), status,
+      mobile: "90001" + digits(5), status, lcoCode, lcoName,
+      packPurchasedAt, expiredAt, suspendedAt, kyc,
       online: (status === "active" || status === "new") && r() < 0.75,
       ott: r() < 0.6,
       plan: PLANS[i % 5].name,
@@ -105,6 +139,27 @@
       docs: [["Aadhaar Card", true], ["Address Proof", r() < 0.7], ["Photo", true], ["CAF Form", r() < 0.6]],
       items: [],
     };
+  });
+
+  // Compute LCO_STATS after customers so Dec counts always match the actual customer list 1:1
+  const LCO_STATS = LCOS.map(([code, name], idx) => {
+    const mine = customers.filter((c) => c.lcoCode === code);
+    const curCounts = {
+      m: "Dec",
+      active: mine.filter((c) => c.status === "active" || c.status === "new").length,
+      inactive: mine.filter((c) => c.status === "inactive" || c.status === "expired").length,
+      suspended: mine.filter((c) => c.status === "suspended").length,
+    };
+    const history = [
+      ...MONTHS.slice(0, 6).map((m, mi) => ({
+        m,
+        active: Math.max(1, curCounts.active + ((mi + idx) % 3) - 1),
+        inactive: Math.max(0, curCounts.inactive + ((mi * 2 + idx) % 3) - 1),
+        suspended: Math.max(0, curCounts.suspended + ((mi + idx) % 2)),
+      })),
+      curCounts,
+    ];
+    return { code, name, history };
   });
 
   // GET /cases — complaints / requests raised for the area
@@ -162,7 +217,7 @@
   ];
 
   window.INDINET_DATA = {
-    PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT, VAS, ITEMS,
+    PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT, VAS, ITEMS, LCOS, LCO_STATS, KYC_ID_OPTIONS, KYC_ADDR_OPTIONS,
     office: { name: "INDINET BROADBAND - KOLKATA ZONE 1", email: "kolkata.zone1@example.com",
       counts: { active: 200, inactive: 1, online: 196, expired: 150, customers: 352 } },
     customers, cases, notifications, STAFF, TEAMS, SUPPORT_TEAM,

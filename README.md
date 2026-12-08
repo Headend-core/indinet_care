@@ -19,8 +19,8 @@ Open `index.html` in a browser. No server or build step is needed.
 - **Sign up:** Employee ID + mobile number → 4-digit OTP → the mobile number is **bound** to the Employee ID.
   - One Employee ID can be bound to only one phone number, and one number to only one Employee ID.
   - If the pair is already registered, the app sends the user to Login.
-- **Login:** mobile number **or** Employee ID (toggle) → OTP to the bound number → Home.
-  - If the number or ID isn't registered, the app asks the user to sign up first, with the value prefilled.
+- **Login:** mobile number → OTP to the bound number → Home. (Employee ID login is disabled; only Mobile number + OTP is shown.)
+  - If the number isn't registered, the app asks the user to sign up first, with the value prefilled.
 - The OTP screen has a 30 s resend timer and accepts a pasted or SMS-autofilled code.
 - The session is remembered until Logout. Profile → "Reset demo sign ups" clears the staff accounts created in this browser. The demo account is always kept.
 
@@ -28,17 +28,19 @@ Open `index.html` in a browser. No server or build step is needed.
 No Live TV and no personal broadband screens: this app is for staff only.
 **No recharge, wallet, payment or commission anywhere.** Staff do not take money in this app.
 
-- **Bottom nav:** Home · Case Management · Profile.
-- **Home:** the Active / Inactive / Online / Expired counts, the Complaints card and four tiles: **Case Creation, New Customer, All Customers, Reports**. (Customer search is on the All Customers screen.)
+- **Bottom nav:** Home · Case Management · KYC · Profile.
+- **Home:** clickable staff profile tab in the header (opens Profile), notification button on the right, the **Subscribers** card (glowing ring + Active / Inactive / Suspended), the **Complaints** card, and two tiles: **All Customers, Reports**.
+  - Subscribers card: tapping the ring opens **LCO Subscribers** (`Partner1001`–`Partner1005`; `All` shows 3 clickable status counts per LCO; `Active` / `Inactive` / `Suspended` show current and previous month counts). Tapping an LCO opens its customers with last pack purchase / expired / suspended dates, plus **Report of LCO** (clickable 6-month + current month bar graph that updates top counts, and PDF export).
+- **KYC (bottom nav & Customer Details → Document):** shows all users with Search-by (`All / Mobile / Username / User ID`) and missing-KYC users highlighted in red. Tapping a user opens **KYC & Documents** with 4 collapsible sections (closed by default): **Identity Proof** (accepted proofs: `Licence`, `Aadhar Card`, `PAN`, `Electricity Bill`, `Ration Card`, `BSNL LL Bill`, `Passport Number`, `Voter ID` → number + JPEG/PDF max 1 MB upload + save), **Address Proof** (same proofs → number + upload + save), **User Passport Photo** (upload + save), and **Others** (upload + save).
   - Complaints card: a glowing ring on the left and Open (red) / WIP (yellow) / Completed (green) / Closed (deep green) buttons on the right. Switching turns the ring once, flips the number and slides a highlight to the picked button.
-- **Case Management:** Work in Progress / Unassigned / Completed / Closed / All tabs, live search across all case fields, a My Case filter and a case sheet (Assign to me → Start work → Mark completed).
+- **Case Management:** Work in Progress / Unassigned / Completed / Closed / All tabs, live search across all case fields, a My Case filter, a case sheet, and a **New Case** FAB.
 - **Edit Case** (pencil on every case): add remarks (all are kept in a timeline), change status (Open / WIP / Completed / Closed) and assign to another staff member.
   - Marking **Completed** requires **Resolution Code**, **Root Cause**, and **Remarks (min 20 characters)**; a Completed case can still change status.
   - Marking **Closed** requires **Remarks (min 20 characters)** and is only allowed once the case is **Completed** (Open/WIP cases cannot be closed directly); once **Closed**, status and assignee are locked (remarks can still be added).
   - **Team rule:** staff can assign a case only to members of their own team (Field, Network, Billing). **Customer Support can assign to anyone.** The server must enforce the same rule. Profile has a demo "Switch team" to try each team; the demo account starts in the Field Team.
 - **Create Case:** User Name (fills mobile and email) → Type (`Problem` / `Request` / `Feedback`) → Reason → Sub Category (optional) → Sub Sub Category (optional, `Problem` only; portal-driven in production) → Remarks.
-- **Customers:** tabs, search, an A–Z index, ⚙ select → Invoice, ⓘ details, and + → Create Customer.
-- **Customer Details:** plan, OTT, contact, a Device card (shows IP & basic details if the customer uses their own router, and clicking it shows "Not our router"), MAC Reset (optional remarks) and Documents. Bottom bar: Create Case.
+- **Customers:** tabs, Search-by (`All / Mobile / Username / User ID`), each card shows username, name, User ID, status, LCO code/name (`LCO1001 · Partner1001`), plus **MAC** (MAC details & reset sheet) and **Device** (Device Details / Not our router) buttons; tapping the card opens Customer Details, and **New Customer** FAB opens Create Customer.
+- **Customer Details:** LCO code/name, activation date, plan, OTT, contact (Call & Address — Email removed), a Device card (shows IP & basic details if the customer uses their own router, and clicking it shows "Not our router"), MAC Reset (optional remarks) and Documents (opens KYC & Documents). Bottom bar: Create Case.
 - **Device Details (view only):** status, signal, speed, temperature, a **Ping test**, and Overview / Performance / Connected / Wi-Fi / WAN & LAN tabs.
 - **Other screens:** Invoice (with GST), Subscriber Report, Available Plan, Notifications, Profile (Employee ID, bound phone, theme, Available Plan, device binding, logout).
 

@@ -23,7 +23,7 @@
   const RESEND_SECS = 30;
 
   const D = window.INDINET_DATA;
-  const { PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT } = D;
+  const { PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT, LCO_STATS, KYC_ID_OPTIONS, KYC_ADDR_OPTIONS } = D;
   const OFFICE = D.office;
 
   // Inline stroke icons (24×24)
@@ -302,7 +302,7 @@
     </header>`;
 
   function navHTML(tab) {
-    const B = [["home", I.home, "Home"], ["cases", I.ticket, "Case Management"], ["profile", I.user, "Profile"]];
+    const B = [["home", I.home, "Home"], ["cases", I.ticket, "Case Management"], ["kyc", I.doc, "KYC"], ["profile", I.user, "Profile"]];
     return `<nav class="nav">${B.map(([k, ic, l]) => `<button class="${k === tab ? "on" : ""}" data-nav="${k}" aria-label="${l}"${k === tab ? ' aria-current="page"' : ""}>${ic}<span>${l}</span></button>`).join("")}</nav>`;
   }
   function bindNav(root, tab) {
@@ -311,7 +311,7 @@
       if (t === tab) { const sc = $(".scroll", root); if (sc) sc.scrollTo({ top: 0, behavior: "smooth" }); return; }
       if (t === "home") return goHome();
       // from the home screen push the tab; from another tab swap it, so Back always returns to Home
-      if (stack.length > 1 && (tab === "cases" || tab === "profile")) { stack.pop(); history.replaceState({ depth: stack.length }, ""); stack.push({ name: t, params: {} }); render("fwd"); return; }
+      if (stack.length > 1 && (tab === "cases" || tab === "kyc" || tab === "profile")) { stack.pop(); history.replaceState({ depth: stack.length }, ""); stack.push({ name: t, params: {} }); render("fwd"); return; }
       go(t);
     }));
   }
@@ -399,8 +399,8 @@
      ===================================================================== */
   const SCREENS = {
 
-    /* ---- Login: Mobile number OR Employee ID → OTP ---- */
-    login({ mode = "mobile", value = "" } = {}) {
+    /* ---- Login: Mobile number → OTP ---- */
+    login({ value = "" } = {}) {
       const root = el(`
         <section class="auth" data-screen="login">
           <div class="auth-bg"></div>
@@ -408,15 +408,11 @@
           <div class="scroll auth-body">
             <img class="auth-logo" src="${LOGO}" alt="Indinet – Always Connected" />
             <h1 class="auth-h">Indinet <span>Care</span></h1>
-            <p class="auth-p">Staff login. Use the mobile number or Employee ID bound to this phone.</p>
+            <p class="auth-p">Staff login. Enter the mobile number bound to this phone.</p>
             <div class="card auth-card">
-              <div class="seg" role="radiogroup" aria-label="Login with">
-                <button role="radio" data-mode="mobile">${I.phone}Mobile number</button>
-                <button role="radio" data-mode="emp">${I.badge}Employee ID</button>
-              </div>
               <label class="field big" id="lF">
                 <span class="field-pre" id="lPre">+91</span>
-                <input id="lIn" autocomplete="off" />
+                <input id="lIn" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile number" aria-label="Mobile number" autocomplete="off" />
               </label>
               <p class="hint" id="lErr"></p>
               <button class="btn" id="lGo"><span class="lbl">Get OTP</span></button>
@@ -424,60 +420,43 @@
             </div>
             <div class="demo-box">
               <b>Demo</b>
-              <span>Registered: <button class="link" data-fill="mobile">${fmtMobile(DEMO_MOBILE)}</button> · <button class="link" data-fill="emp">${DEMO_EMP}</button></span>
+              <span>Registered: <button class="link" data-fill="mobile">${fmtMobile(DEMO_MOBILE)}</button></span>
               <span>OTP for every login and sign up: <b>${DEMO_OTP}</b></span>
             </div>
           </div>
         </section>`);
-      const inp = $("#lIn", root), err = $("#lErr", root), btn = $("#lGo", root), pre = $("#lPre", root);
-      const setMode = (m, keep) => {
-        mode = m;
-        $$("[data-mode]", root).forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-        pre.hidden = m !== "mobile";
-        Object.assign(inp, m === "mobile"
-          ? { type: "tel", inputMode: "numeric", maxLength: 10, placeholder: "10-digit mobile number" }
-          : { type: "text", inputMode: "text", maxLength: 15, placeholder: "Employee ID, e.g. IND1001" });
-        inp.setAttribute("aria-label", m === "mobile" ? "Mobile number" : "Employee ID");
-        if (!keep) inp.value = "";
-        err.textContent = ""; err.className = "hint";
-      };
-      setMode(mode, true);
+      const inp = $("#lIn", root), err = $("#lErr", root), btn = $("#lGo", root);
       inp.value = value;
       inp.addEventListener("input", () => {
-        inp.value = mode === "mobile" ? inp.value.replace(/\D/g, "").slice(0, 10) : cleanEmp(inp.value);
-        err.textContent = "";
+        inp.value = inp.value.replace(/\D/g, "").slice(0, 10);
+        err.textContent = ""; err.className = "hint";
       });
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") btn.click(); });
-      $$("[data-mode]", root).forEach((b) => b.addEventListener("click", () => { setMode(b.dataset.mode); inp.focus(); }));
-      $$("[data-fill]", root).forEach((b) => b.addEventListener("click", () => {
-        setMode(b.dataset.fill);
-        inp.value = b.dataset.fill === "mobile" ? DEMO_MOBILE : DEMO_EMP;
-      }));
+      $('[data-fill="mobile"]', root).addEventListener("click", () => { inp.value = DEMO_MOBILE; err.textContent = ""; });
       $("#toSignup", root).addEventListener("click", () => go("signup"));
       const fail = (msg) => { shake($("#lF", root)); err.textContent = msg; err.className = "hint err"; };
       btn.addEventListener("click", async () => {
         if (btn.classList.contains("loading")) return;
         const v = inp.value.trim();
-        if (mode === "mobile" && !isMobile(v)) return fail("Enter a valid 10-digit mobile number starting with 6–9");
-        if (mode === "emp" && !isEmp(v)) return fail("Enter a valid Employee ID (letters and numbers, e.g. IND1001)");
+        if (!isMobile(v)) return fail("Enter a valid 10-digit mobile number starting with 6–9");
         setLoading(btn, true);
         await wait(700);
         setLoading(btn, false);
-        const rec = mode === "mobile" ? Registry.byMobile(v) : Registry.byEmp(v);
+        const rec = Registry.byMobile(v);
         if (!rec) {
-          fail(mode === "mobile" ? "This number is not registered yet" : "This Employee ID is not registered yet");
+          fail("This number is not registered yet");
           openSheet(`
             <div class="sheet-ic warn">${I.userPlus}</div>
             <h3 class="center">Not registered</h3>
-            <p class="sheet-p center">${mode === "mobile" ? `<b>${fmtMobile(v)}</b>` : `Employee ID <b>${esc(v)}</b>`} is not bound to any staff account yet.<br/>Sign up first with your Employee ID and mobile number.</p>
+            <p class="sheet-p center"><b>${fmtMobile(v)}</b> is not bound to any staff account yet.<br/>Sign up first with your Employee ID and mobile number.</p>
             <button class="btn" id="nrS">Sign up</button>
             <button class="btn ghost" data-x>Cancel</button>`, (sh) => {
             $("[data-x]", sh).addEventListener("click", closeSheet);
-            $("#nrS", sh).addEventListener("click", () => go("signup", mode === "mobile" ? { mobile: v } : { emp: v }));
+            $("#nrS", sh).addEventListener("click", () => go("signup", { mobile: v }));
           });
           return;
         }
-        go("otp", { flow: "login", mobile: rec.mobile, emp: rec.emp, via: mode });
+        go("otp", { flow: "login", mobile: rec.mobile, emp: rec.emp, via: "mobile" });
       });
       if (!value) setTimeout(() => inp.focus(), 450);
       return root;
@@ -639,7 +618,13 @@
     /* ---- Home dashboard (LCO broadband dashboard) ---- */
     dash() {
       const sess = state.session || {};
-      const C = OFFICE.counts;
+      const SUB = [["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]];
+      const subCounts = {
+        active: LCO_STATS.reduce((n, l) => n + l.history[l.history.length - 1].active, 0),
+        inactive: LCO_STATS.reduce((n, l) => n + l.history[l.history.length - 1].inactive, 0),
+        suspended: LCO_STATS.reduce((n, l) => n + l.history[l.history.length - 1].suspended, 0),
+      };
+      let sst = "active";
       const CMP = [["open", "Open"], ["wip", "WIP"], ["done", "Completed"], ["closed", "Closed"]];   // red / yellow / green / deep green
       let cst = "open";
       const h = new Date().getHours();
@@ -650,17 +635,25 @@
             <div class="hero">
               <header class="hero-top">
                 <span class="hero-logo"><img src="assets/img/mark.png" alt="Indinet" /></span>
-                <span class="hero-who"><small>${hello},</small><b>${esc(staffName(sess))}</b><em>${esc(sess.emp || "")} · Broadband</em></span>
-                ${themeBtn("ic-btn on-hero")}
+                <button class="hero-who hero-who-btn" data-go="profile" aria-label="Open profile">
+                  <span class="hero-who-t"><small>${hello},</small><b>${esc(staffName(sess))}</b><em>${esc(sess.emp || "")} · Broadband</em></span>
+                  ${I.chev}
+                </button>
                 <button class="ic-btn on-hero" data-act="notifs" aria-label="Notifications">${I.bell}<i class="dot"></i></button>
-                <button class="ic-btn on-hero" data-act="logout" aria-label="Logout">${I.logout}</button>
               </header>
             </div>
-            <div class="stats">
-              ${[["active", "Active", C.active], ["inactive", "Inactive", C.inactive], ["online", "Online", C.online], ["expired", "Expired", C.expired]]
-                .map(([k, l, n]) => `<button class="stat s-${k}" data-view="${k}"><b>${n}</b><span>${l}</span></button>`).join("")}
+            <!-- Subscribers by status (LCO breakdown): glowing ring + Active / Inactive / Suspended -->
+            <div class="card cmp-card sub-card st-sub-${sst}" id="subCard">
+              <div class="cmp-left">
+                <small>Subscribers</small>
+                <button class="cmp-ring" data-go="sub" aria-label="Open LCO subscriber breakdown"><span class="cmp-face" id="subF"><b id="subN"></b><i id="subL"></i></span></button>
+              </div>
+              <div class="cmp-btns" role="radiogroup" aria-label="Subscriber status">
+                <i class="cmp-ind" id="subInd" aria-hidden="true"></i>
+                ${SUB.map(([k, l]) => `<button role="radio" data-sst="${k}" class="cb-sub-${k}${k === sst ? " on" : ""}" aria-checked="${k === sst}"><span>${l}</span><b>${subCounts[k]}</b></button>`).join("")}
+              </div>
             </div>
-            <!-- Complaints: glowing ring (colour of the picked status) + Open / WIP / Completed buttons -->
+            <!-- Complaints: glowing ring (colour of the picked status) + Open / WIP / Completed / Closed buttons -->
             <div class="card cmp-card st-${cst}" id="cmpCard">
               <div class="cmp-left">
                 <small>Complaints</small>
@@ -673,8 +666,6 @@
             </div>
             <h4 class="sec-h">Quick actions</h4>
             <div class="tiles">
-              <button class="tile t2" data-go="newCase"><span class="tic">${I.ticket}</span><b>Case Creation</b><small>Log a complaint or request</small></button>
-              <button class="tile t1" data-go="createCustomer"><span class="tic">${I.userPlus}</span><b>New Customer</b><small>Create a customer account</small></button>
               <button class="tile t3" data-go="customers"><span class="tic">${I.users}</span><b>All Customers</b><small>${OFFICE.counts.customers} in your area</small></button>
               <button class="tile t4" data-go="report"><span class="tic">${I.chart}</span><b>Reports</b><small>Business summary</small></button>
             </div>
@@ -685,6 +676,39 @@
       //  - the ring makes one smooth turn while its colour fades to the new status colour (red / yellow / green)
       //  - the number + label flip over (like a card turning) and come back with the new values
       //  - a coloured highlight slides from the old button to the new one, and the tapped button gives a small bounce
+      let firstSub = true, flipSubT = 0;
+      const moveSubInd = () => {
+        const btn = $(`[data-sst="${sst}"]`, root), ind = $("#subInd", root);
+        ind.style.transform = `translateY(${btn.offsetTop}px)`;
+        ind.style.height = `${btn.offsetHeight}px`;
+      };
+      const drawSub = () => {
+        const n = subCounts[sst];
+        const label = { active: "Active", inactive: "Inactive", suspended: "Suspended" }[sst];
+        const nEl = $("#subN", root), lEl = $("#subL", root), face = $("#subF", root), ring = $("#subCard .cmp-ring", root);
+        $("#subCard", root).className = `card cmp-card sub-card st-sub-${sst}`;
+        const still = firstSub || matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (still) {
+          nEl.textContent = n; lEl.textContent = label; firstSub = false;
+          requestAnimationFrame(() => { moveSubInd(); requestAnimationFrame(() => $("#subInd", root).classList.add("ready")); });
+          return;
+        }
+        moveSubInd();
+        ring.classList.remove("spin"); void ring.offsetWidth; ring.classList.add("spin");
+        const btn = $(`[data-sst="${sst}"]`, root);
+        btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop");
+        face.classList.remove("flip-in"); face.classList.add("flip-out");
+        clearTimeout(flipSubT);
+        flipSubT = setTimeout(() => {
+          nEl.textContent = n; lEl.textContent = label;
+          face.classList.remove("flip-out"); void face.offsetWidth; face.classList.add("flip-in");
+        }, 260);
+      };
+      $$("[data-sst]", root).forEach((b) => b.addEventListener("click", () => {
+        sst = b.dataset.sst;
+        $$("[data-sst]", root).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
+        drawSub();
+      }));
       let first = true, flipT = 0;
       const moveInd = () => {
         const btn = $(`[data-cst="${cst}"]`, root), ind = $("#cmpInd", root);
@@ -694,7 +718,7 @@
       const drawCmp = () => {
         const n = D.cases.filter((c) => c.status === cst).length;
         const label = { open: "Open", wip: "In Progress", done: "Completed", closed: "Closed" }[cst];
-        const nEl = $("#cmpN", root), lEl = $("#cmpL", root), face = $("#cmpF", root), ring = $(".cmp-ring", root);
+        const nEl = $("#cmpN", root), lEl = $("#cmpL", root), face = $("#cmpF", root), ring = $("#cmpCard .cmp-ring", root);
         $("#cmpCard", root).className = `card cmp-card st-${cst}`;
         const still = first || matchMedia("(prefers-reduced-motion: reduce)").matches;
         if (still) {
@@ -722,14 +746,17 @@
       $$("[data-go]", root).forEach((b) => b.addEventListener("click", () => {
         const g = b.dataset.go;
         if (g === "search") go("customers", { focus: true });
+        else if (g === "sub") go("lcoList", { tab: sst });
         else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : cst === "closed" ? "closed" : "all", status: cst === "open" ? "open" : "" });
         else if (g === "report") go("report");
         else if (g === "newCase") go("newCase");
         else if (g === "createCustomer") go("createCustomer");
         else if (g === "cases") go("cases");
         else if (g === "customers") go("customers");
+        else if (g === "profile") go("profile");
       }));
       bindNav(root, "home");
+      drawSub();
       drawCmp();
       return root;
     },
@@ -753,8 +780,7 @@
             <span class="count" id="cnt"></span>
           </div>
           <div class="scroll"><div class="list" id="list"></div></div>
-          <div class="dial" id="dial" hidden><button data-dial="case">${I.ticket}<span>New Case</span>${I.chev}</button></div>
-          <button class="fab" id="fab" aria-label="More actions" aria-expanded="false">${I.plus}</button>
+          <button class="fab fab-pill" id="fab" aria-label="New Case">${I.plus}<span>New Case</span></button>
           ${navHTML("cases")}
         </section>`);
       const inTab = (c) => (!status || c.status === status) &&
@@ -798,10 +824,7 @@
       }));
       $("#cq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
       $("#mine", root).addEventListener("change", (e) => { mine = e.target.checked; draw(); });
-      const fab = $("#fab", root), dial = $("#dial", root);
-      const toggleDial = (open) => { dial.hidden = !open; fab.classList.toggle("open", open); fab.setAttribute("aria-expanded", open); };
-      fab.addEventListener("click", () => toggleDial(dial.hidden));
-      $('[data-dial="case"]', root).addEventListener("click", () => { toggleDial(false); go("newCase"); });
+      $("#fab", root).addEventListener("click", () => go("newCase"));
       bindNav(root, "cases");
       draw();
       return root;
@@ -1092,43 +1115,45 @@
         expired: ["Expired Customers", (c) => c.status === "expired", P.counts.expired],
         renewal: [`Upcoming Renewal (${days === 1 ? "today" : `${days} days`})`, null, 0],
       };
-      let tab = view === "active" || view === "inactive" ? view : "all";
+      let tab = view === "active" || view === "inactive" || view === "suspended" ? view : "all";
       const fixed = VIEWS[view];
       const TABS = [["all", "All"], ["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]];
       const root = el(`
         <section class="app" data-screen="customers">
           ${subHead(fixed ? fixed[0] : "Customer")}
           ${fixed ? "" : `<div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}</div>`}
-          <label class="search">${I.search}<input id="q" type="search" placeholder="Search by User Name or name" aria-label="Search by User Name" /></label>
-          <div class="scroll"><div class="list" id="list"></div><p class="more-note" id="note"></p></div>
-          <nav class="az" id="az" aria-label="Jump to letter"></nav>
-          <button class="fab" data-new aria-label="Create Customer">${I.plus}</button>
-          <div class="selbar" id="selbar" hidden>
-            <span><small>Selected</small><b id="selName"></b></span>
-            <div class="selbtns">
-              <button class="pill solid alt" data-sel="invoice">${I.doc}Invoice</button>
-            </div>
+          <div class="search-row">
+            <select id="qBy" class="search-by" aria-label="Search by">
+              <option value="all">All</option>
+              <option value="mobile">Mobile</option>
+              <option value="user">Username</option>
+              <option value="userId">User ID</option>
+            </select>
+            <label class="search">${I.search}<input id="q" type="search" placeholder="Search Mobile / User / ID…" aria-label="Search customers" /></label>
           </div>
+          <div class="scroll"><div class="list" id="list"></div><p class="more-note" id="note"></p></div>
+          <button class="fab fab-pill" data-new aria-label="New Customer">${I.plus}<span>New Customer</span></button>
           ${navHTML("")}
         </section>`);
-      const q = $("#q", root);
-      const selected = () => D.customers.find((c) => c.id === state.custSel);
-      const syncBar = () => {
-        const c = selected();
-        $("#selbar", root).hidden = !c;
-        root.classList.toggle("has-sel", !!c);
-        if (c) $("#selName", root).textContent = c.user;
-      };
-      $('[data-sel="invoice"]', root).addEventListener("click", () => { const c = selected(); if (c) openInvoice(c); });
+      const q = $("#q", root), qBy = $("#qBy", root);
       const match = (c) => {
         if (view === "renewal") return expiring(days).includes(c);
         if (fixed) return fixed[1](c);
         if (tab === "all") return true;
         return tab === "active" ? c.status === "active" || c.status === "new" : c.status === tab;
       };
+      const matchQuery = (c, t, by) => {
+        if (!t) return true;
+        if (by === "mobile") return (c.mobile || "").toLowerCase().includes(t);
+        if (by === "user") return (c.user || "").toLowerCase().includes(t);
+        if (by === "userId") return (c.userId || "").toLowerCase().includes(t);
+        return (c.user || "").toLowerCase().includes(t) || (c.name || "").toLowerCase().includes(t) ||
+          (c.mobile || "").toLowerCase().includes(t) || (c.userId || "").toLowerCase().includes(t) ||
+          (c.lcoCode || "").toLowerCase().includes(t) || (c.lcoName || "").toLowerCase().includes(t);
+      };
       const draw = () => {
-        const t = q.value.trim().toLowerCase();
-        const list = D.customers.filter((c) => match(c) && (c.user.toLowerCase().includes(t) || c.name.toLowerCase().includes(t)))
+        const t = q.value.trim().toLowerCase(), by = qBy.value;
+        const list = D.customers.filter((c) => match(c) && matchQuery(c, t, by))
           .sort((a, b) => a.user.localeCompare(b.user));
         let last = "";
         $("#list", root).innerHTML = list.length
@@ -1137,35 +1162,29 @@
             const head = L !== last ? `<h5 class="letter" id="L-${L}">${L}</h5>` : "";
             last = L;
             return `${head}
-            <div class="card cust${c.id === state.custSel ? " sel" : ""}" data-cid="${c.id}">
-              <div class="cust-top">
-                <i class="dot-st${c.online ? " live" : ""}" title="${c.online ? "Online" : "Offline"}"></i>
-                <span class="cust-n"><b>${esc(c.user)}</b><small>${esc(c.title)} ${esc(c.name)}</small></span>
-                ${statusBadge(c.status)}
+            <div class="card cust cust-row" data-info="${c.id}" role="button" tabindex="0">
+              <div class="cust-left">
+                <div class="cust-top">
+                  <i class="dot-st${c.online ? " live" : ""}" title="${c.online ? "Online" : "Offline"}"></i>
+                  <b class="cust-uname">${esc(c.user)}</b>
+                  ${statusBadge(c.status)}
+                </div>
+                <div class="cust-meta">
+                  <small>${esc(c.title)} ${esc(c.name)} · ${esc(c.userId || "")}</small>
+                  <small class="cust-lco">${esc(c.lcoCode || "LCO1001")} · ${esc(c.lcoName || "Partner1001")}</small>
+                </div>
               </div>
-              <div class="cust-bot">
-                <button class="call" data-toast="Calling ${c.mobile} (demo)">${I.phone}${c.mobile}</button>
-                <span class="cust-acts">
-                  ${c.ott ? `<em class="ott">OTT</em>` : ""}
-                  <button data-pick="${c.id}" aria-label="Invoice for ${esc(c.user)}" aria-pressed="${c.id === state.custSel}">${I.gear}</button>
-                  <button data-toast="Message sent to ${c.mobile} (demo)" aria-label="Message">${I.mail}</button>
-                  <button data-info="${c.id}" aria-label="Customer details">${I.info}</button>
-                </span>
+              <div class="cust-qacts">
+                <button class="cust-qbtn" data-mac="${c.id}" aria-label="MAC details for ${esc(c.user)}">MAC</button>
+                <button class="cust-qbtn" data-dev="${c.id}" aria-label="Device details for ${esc(c.user)}">${I.router}<span>Device</span></button>
               </div>
             </div>`;
           }).join("")
-          : `<div class="empty">${I.search}<b>No customer found</b><p>Try another tab or user name.</p></div>`;
+          : `<div class="empty">${I.search}<b>No customer found</b><p>Try another tab or search term.</p></div>`;
         const listEl = $("#list", root);
+        $$("[data-mac]", listEl).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const c = findCust(+b.dataset.mac); if (c) openMacSheet(c); }));
+        $$("[data-dev]", listEl).forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const c = findCust(+b.dataset.dev); if (c) openDeviceView(c); }));
         $$("[data-info]", listEl).forEach((b) => b.addEventListener("click", () => go("custDetail", { id: +b.dataset.info })));
-        $$("[data-pick]", listEl).forEach((b) => b.addEventListener("click", () => {
-          const id = +b.dataset.pick;
-          state.custSel = state.custSel === id ? null : id;
-          draw();
-        }));
-        syncBar();
-        const letters = [...new Set(list.map((c) => c.user[0].toUpperCase()))];
-        $("#az", root).innerHTML = letters.map((L) => `<button data-az="${L}">${L}</button>`).join("");
-        $$("[data-az]", root).forEach((b) => b.addEventListener("click", () => { const hd = $(`#L-${b.dataset.az}`, root); if (hd) hd.scrollIntoView({ block: "start", behavior: "smooth" }); }));
         const total = fixed ? fixed[2] : tab === "all" ? P.counts.customers : tab === "active" ? P.counts.active : tab === "inactive" ? P.counts.inactive : 0;
         $("#note", root).textContent = list.length && total > list.length ? `Showing ${list.length} of ${total} in this demo` : "";
       };
@@ -1175,6 +1194,7 @@
         draw();
       }));
       q.addEventListener("input", draw);
+      qBy.addEventListener("change", draw);
       $("[data-new]", root).addEventListener("click", () => go("createCustomer"));
       bindNav(root, "");
       draw();
@@ -1208,10 +1228,19 @@
               <h5 class="step">${I.check}General Information</h5>
               <label class="fl"><small>Title</small><select id="bTitle">${["Mr", "Mrs", "Ms", "Dr"].map((t) => `<option>${t}</option>`).join("")}</select></label>
               ${F.map(([id, l, type, req, attrs]) => `
-                <label class="fl${id === "bMob" ? " with-ic" : ""}"><small>${l}${req ? " *" : ""}</small>
+                <label class="fl${id === "bMob" ? " with-otp" : ""}"><small>${l}${req ? " *" : ""}</small>
                   <input id="${id}" type="${type}" ${attrs} placeholder="${l}" />
-                  ${id === "bMob" ? `<button type="button" class="in-ic" data-toast="Pick from contacts (demo)" aria-label="Pick from contacts">${I.phone}</button>` : ""}
-                </label>`).join("")}
+                  ${id === "bMob" ? `<button type="button" class="in-otp" id="bSendOtp">Send OTP</button>` : ""}
+                </label>
+                ${id === "bMob" ? `
+                  <div class="cc-otp" id="bOtpBox" hidden>
+                    <small>Enter OTP * (demo: ${DEMO_OTP})</small>
+                    <div class="cc-otp-row">
+                      <input id="bOtp" type="tel" inputmode="numeric" maxlength="4" placeholder="4-digit OTP" autocomplete="off" />
+                      <button type="button" class="btn sm" id="bVerifyOtp">Verify</button>
+                    </div>
+                  </div>
+                  <p class="who cc-mob-ok" id="bMobOk" hidden>${I.check}Mobile verified</p>` : ""}`).join("")}
               <p class="hint" id="cerr"></p>
               <button class="btn" id="bSave"><span class="lbl">Save</span></button>
             </div>
@@ -1220,9 +1249,46 @@
         </section>`);
       const v = (id) => $("#" + id, root);
       const err = $("#cerr", root), btn = $("#bSave", root);
-      const fail = (id, msg) => { const i = v(id); shake(i.closest(".fl")); err.textContent = msg; err.className = "hint err"; toast(msg, "error"); i.focus(); };
+      const sendBtn = v("bSendOtp"), otpBox = v("bOtpBox"), otpInp = v("bOtp"), mobOk = v("bMobOk");
+      let otpVerified = false, verifiedMob = "";
+      const fail = (id, msg) => { const i = v(id); shake(i.closest(".fl") || otpBox); err.textContent = msg; err.className = "hint err"; toast(msg, "error"); i.focus(); };
       digitsOnly(v("bMob"), 10);
+      digitsOnly(otpInp, 4);
       digitsOnly(v("bTel"), 12);
+      v("bMob").addEventListener("input", () => {
+        if (otpVerified && v("bMob").value !== verifiedMob) {
+          otpVerified = false; verifiedMob = "";
+          mobOk.hidden = true;
+          sendBtn.disabled = false; sendBtn.textContent = "Send OTP"; sendBtn.classList.remove("ok");
+        }
+      });
+      sendBtn.addEventListener("click", () => {
+        const mob = v("bMob").value;
+        if (!isMobile(mob)) return fail("bMob", "Enter a valid 10-digit mobile number");
+        otpVerified = false; verifiedMob = "";
+        mobOk.hidden = true;
+        otpBox.hidden = false;
+        otpInp.value = "";
+        sendBtn.textContent = "Resend";
+        err.textContent = "";
+        toast(`OTP sent to ${fmtMobile(mob)} (demo: ${DEMO_OTP})`);
+        setTimeout(() => otpInp.focus(), 100);
+      });
+      v("bVerifyOtp").addEventListener("click", () => {
+        const mob = v("bMob").value;
+        if (otpInp.value.trim() !== DEMO_OTP) {
+          shake(otpBox);
+          otpInp.value = "";
+          toast(`Incorrect OTP — try ${DEMO_OTP}`, "error");
+          return;
+        }
+        otpVerified = true; verifiedMob = mob;
+        otpBox.hidden = true;
+        mobOk.hidden = false;
+        sendBtn.textContent = "Verified"; sendBtn.disabled = true; sendBtn.classList.add("ok");
+        err.textContent = "";
+        toast("Mobile verified (demo)", "success");
+      });
       v("bAadhaar").addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 12); e.target.value = d.replace(/(\d{4})(?=\d)/g, "$1 "); });
       v("bGst").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 15); });
       v("bUser").addEventListener("input", (e) => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ""); });
@@ -1232,6 +1298,7 @@
         const email = v("bEmail").value.trim(), gst = v("bGst").value, aad = v("bAadhaar").value.replace(/\s/g, "");
         if (name.length < 2) return fail("bName", "Enter the customer name");
         if (!isMobile(mob)) return fail("bMob", "Enter a valid 10-digit mobile number");
+        if (!otpVerified || verifiedMob !== mob) return fail("bMob", "Verify mobile number with OTP (1111) first");
         if (!/^[a-z0-9._-]{4,30}$/.test(user)) return fail("bUser", "User Name: 4–30 letters, numbers, . _ -");
         if (D.customers.some((c) => c.user === user)) return fail("bUser", "This User Name is already taken");
         if (email && !isEmail(email)) return fail("bEmail", "Enter a valid email");
@@ -1243,9 +1310,13 @@
         setLoading(btn, false);
         const c = {
           id: Math.max(0, ...D.customers.map((x) => x.id)) + 1,
+          userId: `USR${1001 + D.customers.length}`,
           name, title: v("bTitle").value, user, mobile: mob, status: "new", online: false, ott: false,
+          lcoCode: D.LCOS[0][0], lcoName: D.LCOS[0][1],
           plan: "—", expiry: new Date(Date.now() + 30 * 864e5), email: email || "—",
-          activated: new Date(), balance: "0.00", address: v("bAddr").value.trim() || "—", mac: "Not bound",
+          activated: new Date(), packPurchasedAt: new Date(), expiredAt: new Date(), suspendedAt: new Date(),
+          balance: "0.00", address: v("bAddr").value.trim() || "—", mac: "Not bound",
+          kyc: { identity: null, address: null, photo: null, others: null },
           docs: [["Aadhaar Card", !!aad], ["Address Proof", false], ["Photo", false], ["CAF Form", !!v("bCaf").value.trim()]], items: [],
         };
         D.customers.push(c);
@@ -1280,8 +1351,9 @@
             <small>${esc(c.user)} · <span class="${c.online ? "on-txt" : ""}">${c.online ? "● Online" : "Offline"}</span></small>
             ${statusBadge(c.status)}
           </div>
-          <div class="card cd-stats one">
+          <div class="card cd-stats">
             <span><small>Activation Date</small><b>${dmy(c.activated)}</b></span>
+            <span><small>LCO</small><b>${esc(c.lcoCode || "LCO1001")} · ${esc(c.lcoName || "Star Cable Network")}</b></span>
           </div>
           <h4 class="sec-h">Internet Plan</h4>
           <div class="card cd-plan">
@@ -1292,9 +1364,8 @@
           <h4 class="sec-h">OTT Plan</h4>
           <div class="card cd-plan"><span class="tic t3">${I.play}</span><span><b>${c.ott && p ? `${p.ott} OTT Apps` : "Not subscribed"}</b><small>${c.ott && p ? `Included with ${esc(c.plan)}` : "Comes with a plan"}</small></span></div>
           <h4 class="sec-h">Contact Details</h4>
-          <div class="cd-contact">
+          <div class="cd-contact cd-contact-2">
             <button data-toast="Calling ${c.mobile} (demo)">${I.phone}<span>Call</span><small>${c.mobile}</small></button>
-            <button data-toast="Email: ${esc(c.email)} (demo)">${I.mail}<span>Email</span><small>${esc(c.email)}</small></button>
             <button data-toast="Address: ${esc(c.address)}">${I.pin}<span>Address</span><small>${esc(c.address)}</small></button>
           </div>
           ${(() => { const d = devOf(c), sg = rxBand(d.rx, d.on); return `
@@ -1315,57 +1386,9 @@
         $$("[data-a]", root).forEach((b) => b.addEventListener("click", () => ACT[b.dataset.a]()));
       };
       const ACT = {
-        // MAC Reset with an optional remark (saved on the device: Device Details → Overview shows the last reset)
-        mac: () => openSheet(`
-          <h3>MAC Reset</h3>
-          <div class="kv">
-            <span><small>User</small><b>${esc(c.user)}</b></span>
-            <span><small>Current MAC</small><b>${esc(c.mac)}</b></span>
-          </div>
-          <label class="fl"><small>Remarks (optional)</small>
-            <textarea id="mrRem" rows="3" maxlength="200" placeholder="Why is the MAC being reset? e.g. customer replaced the router" data-nofocus="1"></textarea></label>
-          <small class="pg-mini" id="mrCnt">0/200</small>
-          <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="mrGo">${I.router}Reset MAC</button></div>`, (sh) => {
-          const t = $("#mrRem", sh);
-          t.addEventListener("input", () => { $("#mrCnt", sh).textContent = `${t.value.length}/200`; });
-          $("[data-x]", sh).addEventListener("click", closeSheet);
-          $("#mrGo", sh).addEventListener("click", () => {
-            const remark = t.value.trim(), old = c.mac;
-            closeSheet();
-            c.mac = "Not bound";
-            devOf(c).macResets.unshift({ at: new Date(), by: meStaff().name, old, remark });
-            busy("Resetting MAC…", `MAC reset${remark ? " with remark" : ""}. Ask the customer to reconnect the router (demo)`);
-          });
-        }),
-        docs: () => openSheet(`
-          <h3>Documents</h3>
-          <div class="kv">${c.docs.map(([n, ok]) => `<span><small>${esc(n)}</small><b class="${ok ? "ok-txt" : "warn-txt"}">${ok ? "Verified" : "Pending"}</b></span>`).join("")}</div>
-          <button class="btn" id="dUp">${I.plus}Upload document</button>
-          <button class="btn ghost" data-x>Close</button>`, (sh) => {
-          $("[data-x]", sh).addEventListener("click", closeSheet);
-          $("#dUp", sh).addEventListener("click", () => {
-            const pending = c.docs.filter((d) => !d[1]).map((d) => d[0]);
-            if (!pending.length) { toast("All documents are already verified"); return; }
-            pickSheet("Upload which document?", pending, (n) => { c.docs.find((d) => d[0] === n)[1] = true; busy("Uploading…", `${n} uploaded (demo)`); });
-          });
-        }),
-        device: () => {
-          const d = devOf(c);
-          if (d.isIndinet) { go("device", { id: c.id }); return; }
-          openSheet(`
-            <h3>Not our router</h3>
-            <p class="sh-p">This customer uses their own ONT / router, so Indinet device telemetry (signal, Wi-Fi, connected devices) is not available.</p>
-            <div class="kv">
-              <span><small>Status</small><b>${d.on ? "Online" : "Offline"}</b></span>
-              <span><small>WAN IP</small><b>${esc(d.wanIp)}</b></span>
-              <span><small>Connection</small><b>${esc(d.wanType)}</b></span>
-              <span><small>Gateway</small><b>${esc(d.gateway)}</b></span>
-              <span><small>MAC</small><b>${esc(c.mac === "Not bound" ? d.mac : c.mac)}</b></span>
-            </div>
-            <button class="btn ghost" data-x>Close</button>`, (sh) => {
-            $("[data-x]", sh).addEventListener("click", closeSheet);
-          });
-        },
+        mac: () => openMacSheet(c),
+        docs: () => go("custKyc", { id: c.id }),
+        device: () => openDeviceView(c),
       };
       $('[data-b="case"]', root).addEventListener("click", () => go("newCase", { user: c.user }));
       draw();
@@ -1607,7 +1630,8 @@
     /* ---- Subscriber / Business Report ---- */
     report() {
       const C = OFFICE.counts;
-      const st = [["active", "Active", C.active], ["online", "Online", C.online], ["expired", "Expired", C.expired], ["inactive", "Inactive", C.inactive]];
+      const subSum = (k) => LCO_STATS.reduce((n, l) => n + l.history[l.history.length - 1][k], 0);
+      const st = [["active", "Active", subSum("active")], ["inactive", "Inactive", subSum("inactive")], ["suspended", "Suspended", subSum("suspended")]];
       const max = Math.max(...st.map((x) => x[2]));
       const byPlan = PLANS.map((p) => [p.name.replace("INDINET_", ""), D.customers.filter((c) => c.plan === p.name).length]);
       const pmax = Math.max(1, ...byPlan.map((x) => x[1]));
@@ -1636,6 +1660,439 @@
         </section>`);
       $$("[data-view]", root).forEach((b) => b.addEventListener("click", () => go("customers", { view: b.dataset.view })));
       $("[data-renew]", root).addEventListener("click", () => go("customers", { view: "renewal", days: 7 }));
+      return root;
+    },
+
+    /* ---- LCO List: All / Active / Inactive / Suspended ---- */
+    lcoList({ tab = "active", q = "" } = {}) {
+      const here = stack[stack.length - 1];
+      const remember = () => { here.params = { tab, q }; };
+      const TABS = [["all", "All"], ["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]];
+      const root = el(`
+        <section class="app" data-screen="lco-list">
+          ${subHead("LCO Subscribers")}
+          <div class="tabs" role="tablist">
+            ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
+          </div>
+          <label class="search">${I.search}<input id="lq" type="search" value="${esc(q)}" placeholder="Search by LCO Name or LCO ID…" aria-label="Search LCO" /></label>
+          <div class="scroll"><div class="list" id="lList"></div></div>
+        </section>`);
+      const draw = () => {
+        remember();
+        const qq = q.trim().toLowerCase();
+        const list = LCO_STATS.filter((l) => !qq || l.name.toLowerCase().includes(qq) || l.code.toLowerCase().includes(qq));
+        $("#lList", root).innerHTML = list.length
+          ? list.map((l) => {
+              const cur = l.history[l.history.length - 1];
+              const prev = l.history[l.history.length - 2];
+              if (tab === "all") {
+                return `
+                  <div class="card lco-card">
+                    <div class="lco-info"><b>${esc(l.name)}</b><small>${esc(l.code)}</small></div>
+                    <div class="lco-pills3">
+                      <button class="lco-p p-act" data-lco="${esc(l.code)}" data-st="active"><span>Active</span><b>${cur.active}</b></button>
+                      <button class="lco-p p-inact" data-lco="${esc(l.code)}" data-st="inactive"><span>Inactive</span><b>${cur.inactive}</b></button>
+                      <button class="lco-p p-susp" data-lco="${esc(l.code)}" data-st="suspended"><span>Suspended</span><b>${cur.suspended}</b></button>
+                    </div>
+                  </div>`;
+              }
+              return `
+                <button class="card lco-card lco-btn" data-lco="${esc(l.code)}" data-st="${tab}">
+                  <span class="tic t1 lco-ic">${I.users}</span>
+                  <div class="lco-info"><b>${esc(l.name)}</b><small>${esc(l.code)}</small></div>
+                  <div class="lco-pills2">
+                    <span class="lco-m cur st-${tab}"><small>${esc(cur.m)}</small><b>${cur[tab]}</b></span>
+                    <span class="lco-m prev"><small>${esc(prev.m)}</small><b>${prev[tab]}</b></span>
+                  </div>
+                  <span class="lco-chev">${I.chev}</span>
+                </button>`;
+            }).join("")
+          : `<div class="empty">${I.search}<b>No LCO found</b><p>Try another LCO name or ID.</p></div>`;
+        $$("[data-lco]", $("#lList", root)).forEach((b) => b.addEventListener("click", () => {
+          go("lcoCustomers", { code: b.dataset.lco, tab: b.dataset.st });
+        }));
+      };
+      $$("[data-tab]", root).forEach((b) => b.addEventListener("click", () => {
+        tab = b.dataset.tab;
+        $$("[data-tab]", root).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+        draw();
+      }));
+      $("#lq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
+      draw();
+      return root;
+    },
+
+    /* ---- LCO Customers: users under an LCO by Active / Inactive / Suspended + Report of LCO ---- */
+    lcoCustomers({ code, tab = "active" } = {}) {
+      const lco = LCO_STATS.find((x) => x.code === code) || LCO_STATS[0];
+      const TABS = [["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]];
+      const root = el(`
+        <section class="app" data-screen="lco-customers">
+          ${subHead(lco.name, `<button class="btn sm ghost lco-rep-btn" id="lcoRep">${I.chart}Report of LCO</button>`, lco.code)}
+          <div class="tabs" role="tablist">
+            ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
+          </div>
+          <div class="scroll"><div class="list" id="lcList"></div></div>
+        </section>`);
+      const matchSt = (c) => tab === "active" ? (c.status === "active" || c.status === "new")
+        : tab === "inactive" ? (c.status === "inactive" || c.status === "expired")
+        : c.status === "suspended";
+      const dateLabel = (c) => tab === "active" ? ["Last pack purchase", dmy(c.packPurchasedAt)]
+        : tab === "inactive" ? ["Pack expired date", dmy(c.expiredAt)]
+        : ["Suspended date", dmy(c.suspendedAt)];
+      const draw = () => {
+        const list = D.customers.filter((c) => c.lcoCode === lco.code && matchSt(c));
+        $("#lcList", root).innerHTML = list.length
+          ? list.map((c) => {
+              const [dl, dv] = dateLabel(c);
+              return `
+                <button class="card cust" data-lc="${c.id}">
+                  <div class="cust-top">
+                    <i class="dot-st${c.online ? " live" : ""}"></i>
+                    <span class="cust-n"><b>${esc(c.user)}</b><small>${esc(c.title)} ${esc(c.name)}</small><small class="cust-lco">${dl}: <b>${dv}</b></small></span>
+                    ${statusBadge(c.status)}
+                  </div>
+                </button>`;
+            }).join("")
+          : `<div class="empty">${I.users}<b>No ${tab} customers</b><p>No ${tab} users under ${esc(lco.code)} in this demo.</p></div>`;
+        $$("[data-lc]", $("#lcList", root)).forEach((b) => b.addEventListener("click", () => {
+          const c = findCust(+b.dataset.lc);
+          if (!c) return;
+          const [dl, dv] = dateLabel(c);
+          openSheet(`
+            <h3>${esc(c.title)} ${esc(c.name)}</h3>
+            <div class="kv">
+              <span><small>User Name</small><b>${esc(c.user)}</b></span>
+              <span><small>LCO</small><b>${esc(c.lcoCode)} · ${esc(c.lcoName)}</b></span>
+              <span><small>Plan</small><b>${esc(c.plan)}</b></span>
+              <span><small>Status</small><b>${CUST_STATUS[c.status] || c.status}</b></span>
+              <span class="tot"><small>${dl}</small><b>${dv}</b></span>
+            </div>
+            <button class="btn" id="lcOpen">Open Customer Details</button>
+            <button class="btn ghost" data-x>Close</button>`, (sh) => {
+            $("[data-x]", sh).addEventListener("click", closeSheet);
+            $("#lcOpen", sh).addEventListener("click", () => { closeSheet(); go("custDetail", { id: c.id }); });
+          });
+        }));
+      };
+      $$("[data-tab]", root).forEach((b) => b.addEventListener("click", () => {
+        tab = b.dataset.tab;
+        $$("[data-tab]", root).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+        draw();
+      }));
+      $("#lcoRep", root).addEventListener("click", () => go("lcoReport", { code: lco.code }));
+      draw();
+      return root;
+    },
+
+    /* ---- Report of LCO: 6-month + current month clickable graph + PDF Export ---- */
+    lcoReport({ code } = {}) {
+      const lco = LCO_STATS.find((x) => x.code === code) || LCO_STATS[0];
+      let metric = "active", selIdx = lco.history.length - 1;
+      const root = el(`
+        <section class="app" data-screen="lco-report">
+          ${subHead("Report of LCO", `<button class="btn sm" id="lcoExp">${I.doc}Export PDF</button>`, `${lco.code} · ${lco.name}`)}
+          <div class="scroll pad">
+            <div class="kpis kpis-3" id="lrKpis"></div>
+            <div class="tabs lco-mtabs" role="tablist">
+              ${[["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]].map(([k, l]) =>
+                `<button role="tab" data-m="${k}" class="${k === metric ? "on" : ""}" aria-selected="${k === metric}">${l}</button>`).join("")}
+            </div>
+            <div class="card lco-chart">
+              <div class="lco-chart-h"><b>Last 6 months + Current (tap a month)</b><small id="lrSub"></small></div>
+              <div class="lco-bars" id="lrBars"></div>
+            </div>
+            <h4 class="sec-h">Monthly breakdown</h4>
+            <div class="card lco-tbl" id="lrTbl"></div>
+          </div>
+        </section>`);
+      const draw = () => {
+        const cur = lco.history[selIdx];
+        $("#lrKpis", root).innerHTML = `
+          <div class="card kpi"><small>Active (${esc(cur.m)})</small><b class="ok-txt">${cur.active}</b></div>
+          <div class="card kpi"><small>Inactive (${esc(cur.m)})</small><b class="warn-txt">${cur.inactive}</b></div>
+          <div class="card kpi"><small>Suspended (${esc(cur.m)})</small><b class="bad-txt">${cur.suspended}</b></div>`;
+        const vals = lco.history.map((h) => h[metric]);
+        const max = Math.max(1, ...vals);
+        const lbl = { active: "Active boxes", inactive: "Inactive boxes", suspended: "Suspended boxes" }[metric];
+        $("#lrSub", root).textContent = lbl;
+        $("#lrBars", root).innerHTML = lco.history.map((h, idx) => {
+          const pct = Math.max(8, Math.round((h[metric] / max) * 100));
+          const isCur = idx === selIdx;
+          return `
+            <button class="lco-col${isCur ? " cur" : ""}" data-mi="${idx}" aria-label="Select ${esc(h.m)}">
+              <em>${h[metric]}</em>
+              <div class="lco-track"><i class="lco-fill m-${metric}" style="--h:${pct}%"></i></div>
+              <span>${esc(h.m)}</span>
+            </button>`;
+        }).join("");
+        $$("[data-mi]", $("#lrBars", root)).forEach((b) => b.addEventListener("click", () => {
+          selIdx = +b.dataset.mi;
+          draw();
+        }));
+        $("#lrTbl", root).innerHTML = `
+          <div class="lco-row hdr"><span>Month</span><span>Active</span><span>Inactive</span><span>Suspended</span></div>
+          ${[...lco.history].reverse().map((h) => `
+            <div class="lco-row"><b>${esc(h.m)}</b><span class="ok-txt">${h.active}</span><span class="warn-txt">${h.inactive}</span><span class="bad-txt">${h.suspended}</span></div>`).join("")}`;
+      };
+      $$("[data-m]", root).forEach((b) => b.addEventListener("click", () => {
+        metric = b.dataset.m;
+        $$("[data-m]", root).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+        draw();
+      }));
+      $("#lcoExp", root).addEventListener("click", () => {
+        const lines = [`LCO Report: ${lco.code} (${lco.name})`, "Month   Active   Inactive   Suspended",
+          ...lco.history.map((h) => `${h.m.padEnd(8)}${String(h.active).padEnd(9)}${String(h.inactive).padEnd(11)}${h.suspended}`)];
+        const pdfText = lines.map((ln, i) => `(${ln.replace(/[()\\]/g, "")}) Tj 0 -16 Td`).join("\n");
+        const stream = `BT /F1 11 Tf 48 760 Td\n${pdfText}\nET`;
+        const pdf = `%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n4 0 obj<< /Length ${stream.length} >>stream\n${stream}\nendstream\nendobj\n5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>endobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000500 00000 n \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n570\n%%EOF`;
+        try {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+          a.download = `${lco.code}_report.pdf`;
+          a.click();
+        } catch (e) { /* fallback */ }
+        toast(`Exported ${lco.code} report PDF (demo)`, "success");
+      });
+      draw();
+      return root;
+    },
+
+    /* ---- KYC tab: All users list (same Search-by filter, missing KYC highlighted in red) ---- */
+    kyc({ q = "", by = "all" } = {}) {
+      const here = stack[stack.length - 1];
+      const remember = () => { here.params = { q, by }; };
+      const root = el(`
+        <section class="app" data-screen="kyc">
+          ${subHead("KYC & Documents")}
+          <div class="search-row">
+            <select id="kqBy" class="search-by" aria-label="Search by">
+              <option value="all"${by === "all" ? " selected" : ""}>All</option>
+              <option value="mobile"${by === "mobile" ? " selected" : ""}>Mobile</option>
+              <option value="user"${by === "user" ? " selected" : ""}>Username</option>
+              <option value="userId"${by === "userId" ? " selected" : ""}>User ID</option>
+            </select>
+            <label class="search">${I.search}<input id="kq" type="search" value="${esc(q)}" placeholder="Search Mobile / User / ID…" aria-label="Search KYC users" /></label>
+          </div>
+          <div class="scroll"><div class="list" id="kList"></div></div>
+          ${navHTML("kyc")}
+        </section>`);
+      const kycCount = (c) => {
+        const k = c.kyc || {};
+        return [k.identity, k.address, k.photo, k.others].filter(Boolean).length;
+      };
+      const matchQuery = (c, qq) => {
+        if (!qq) return true;
+        if (by === "mobile") return (c.mobile || "").toLowerCase().includes(qq);
+        if (by === "user") return (c.user || "").toLowerCase().includes(qq);
+        if (by === "userId") return (c.userId || "").toLowerCase().includes(qq);
+        return (c.user || "").toLowerCase().includes(qq) || (c.name || "").toLowerCase().includes(qq) ||
+          (c.mobile || "").toLowerCase().includes(qq) || (c.userId || "").toLowerCase().includes(qq) ||
+          (c.lcoCode || "").toLowerCase().includes(qq) || (c.lcoName || "").toLowerCase().includes(qq);
+      };
+      const draw = () => {
+        remember();
+        const qq = q.trim().toLowerCase();
+        const list = [...D.customers].filter((c) => matchQuery(c, qq)).sort((a, b) => a.user.localeCompare(b.user));
+        $("#kList", root).innerHTML = list.length
+          ? list.map((c) => {
+              const cnt = kycCount(c), miss = cnt === 0;
+              return `
+                <button class="card cust${miss ? " kyc-miss" : ""}" data-kyc="${c.id}">
+                  <div class="cust-top">
+                    <i class="dot-st${c.online ? " live" : ""}"></i>
+                    <span class="cust-n"><b>${esc(c.user)}</b><small>${esc(c.title)} ${esc(c.name)} · ${esc(c.userId || "")}</small><small class="cust-lco">${esc(c.lcoCode)} · ${esc(c.lcoName)}</small></span>
+                    <span class="cs ${miss ? "cs-miss" : cnt === 4 ? "cs-done" : "cs-open"}">${miss ? "No KYC" : `${cnt}/4 KYC`}</span>
+                  </div>
+                </button>`;
+            }).join("")
+          : `<div class="empty">${I.search}<b>No customer found</b><p>Try another search term.</p></div>`;
+        $$("[data-kyc]", $("#kList", root)).forEach((b) => b.addEventListener("click", () => go("custKyc", { id: +b.dataset.kyc })));
+      };
+      $("#kq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
+      $("#kqBy", root).addEventListener("change", (e) => { by = e.target.value; draw(); });
+      bindNav(root, "kyc");
+      draw();
+      return root;
+    },
+
+    /* ---- Customer KYC & Documents: all 4 closed by default; clicking toggles smoothly ---- */
+    custKyc({ id } = {}) {
+      const c = findCust(id);
+      if (!c.kyc) c.kyc = { identity: null, address: null, photo: null, others: null };
+      const k = c.kyc;
+      const optList = (a, val) => a.map((x) => `<option value="${esc(x)}"${x === val ? " selected" : ""}>${esc(x)}</option>`).join("");
+      const root = el(`
+        <section class="app" data-screen="cust-kyc">
+          ${subHead("KYC & Documents", "", `${c.user} · ${c.lcoCode}`)}
+          <div class="scroll pad">
+            <!-- 1. Identity Proof -->
+            <div class="card kyc-sec">
+              <button class="kyc-hd" data-toggle="pId" aria-expanded="false">
+                <span class="tic t1">${I.badge}</span>
+                <span><b>1. Identity Proof</b><small id="kIdSt">${k.identity ? `${esc(k.identity.type)} · ${esc(k.identity.number)} (${esc(k.identity.file)})` : "Not uploaded"}</small></span>
+                ${I.chev}
+              </button>
+              <div class="kyc-panel" id="pId" hidden>
+                <label class="fl"><small>Document Type *</small><select id="kIdType"><option value="">Select Identity Proof</option>${optList(KYC_ID_OPTIONS, k.identity ? k.identity.type : "")}</select></label>
+                <div class="kyc-sub" id="kIdSub"${k.identity ? "" : " hidden"}>
+                  <label class="fl"><small>Document Number *</small><input id="kIdNum" maxlength="30" value="${esc(k.identity ? k.identity.number : "")}" placeholder="Enter document number" /></label>
+                  <label class="kyc-up"><input type="file" id="kIdFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kIdFn">${esc(k.identity ? k.identity.file : "Choose file (JPEG / PDF)")}</span></span></label>
+                  <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
+                  <div class="kyc-acts">
+                    <button class="btn ghost sm" id="kIdView"${k.identity ? "" : " hidden"}>${I.eye}View</button>
+                    <button class="btn sm" id="kIdSave">Save Identity Proof</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Address Proof -->
+            <div class="card kyc-sec">
+              <button class="kyc-hd" data-toggle="pAd" aria-expanded="false">
+                <span class="tic t3">${I.pin}</span>
+                <span><b>2. Address Proof</b><small id="kAdSt">${k.address ? `${esc(k.address.type)} · ${esc(k.address.number)} (${esc(k.address.file)})` : "Not uploaded"}</small></span>
+                ${I.chev}
+              </button>
+              <div class="kyc-panel" id="pAd" hidden>
+                <label class="fl"><small>Document Type *</small><select id="kAdType"><option value="">Select Address Proof</option>${optList(KYC_ADDR_OPTIONS, k.address ? k.address.type : "")}</select></label>
+                <div class="kyc-sub" id="kAdSub"${k.address ? "" : " hidden"}>
+                  <label class="fl"><small>Document Number *</small><input id="kAdNum" maxlength="30" value="${esc(k.address ? k.address.number : "")}" placeholder="Enter document number" /></label>
+                  <label class="kyc-up"><input type="file" id="kAdFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kAdFn">${esc(k.address ? k.address.file : "Choose file (JPEG / PDF)")}</span></span></label>
+                  <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
+                  <div class="kyc-acts">
+                    <button class="btn ghost sm" id="kAdView"${k.address ? "" : " hidden"}>${I.eye}View</button>
+                    <button class="btn sm" id="kAdSave">Save Address Proof</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. User Passport Photo -->
+            <div class="card kyc-sec">
+              <button class="kyc-hd" data-toggle="pPh" aria-expanded="false">
+                <span class="tic t2">${I.user}</span>
+                <span><b>3. User Passport Photo</b><small id="kPhSt">${k.photo ? esc(k.photo.file) : "Not uploaded"}</small></span>
+                ${I.chev}
+              </button>
+              <div class="kyc-panel" id="pPh" hidden>
+                <label class="kyc-up"><input type="file" id="kPhFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kPhFn">${esc(k.photo ? k.photo.file : "Choose file (JPEG / PDF)")}</span></span></label>
+                <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
+                <div class="kyc-acts">
+                  <button class="btn ghost sm" id="kPhView"${k.photo ? "" : " hidden"}>${I.eye}View</button>
+                  <button class="btn sm" id="kPhSave">Save Photo</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Others -->
+            <div class="card kyc-sec">
+              <button class="kyc-hd" data-toggle="pOt" aria-expanded="false">
+                <span class="tic t4">${I.doc}</span>
+                <span><b>4. Others</b><small id="kOtSt">${k.others ? esc(k.others.file) : "Not uploaded"}</small></span>
+                ${I.chev}
+              </button>
+              <div class="kyc-panel" id="pOt" hidden>
+                <label class="kyc-up"><input type="file" id="kOtFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kOtFn">${esc(k.others ? k.others.file : "Choose file (JPEG / PDF)")}</span></span></label>
+                <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
+                <div class="kyc-acts">
+                  <button class="btn ghost sm" id="kOtView"${k.others ? "" : " hidden"}>${I.eye}View</button>
+                  <button class="btn sm" id="kOtSave">Save Document</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>`);
+      const V = (s) => $(s, root);
+      const validFile = (inp, fnEl) => {
+        const f = inp.files && inp.files[0];
+        if (!f) return null;
+        const okType = f.type === "image/jpeg" || f.type === "application/pdf" || /\.(jpe?g|pdf)$/i.test(f.name);
+        if (!okType) { toast("Only JPEG and PDF files are allowed", "error"); inp.value = ""; return null; }
+        if (f.size > 1024 * 1024) { toast("File size must be 1 MB or less", "error"); inp.value = ""; return null; }
+        fnEl.textContent = f.name;
+        return { name: f.name, url: URL.createObjectURL(f), isImg: f.type === "image/jpeg" || /\.jpe?g$/i.test(f.name) };
+      };
+      const files = {
+        id: k.identity ? { name: k.identity.file, url: k.identity.url || "", isImg: k.identity.isImg } : null,
+        ad: k.address ? { name: k.address.file, url: k.address.url || "", isImg: k.address.isImg } : null,
+        ph: k.photo ? { name: k.photo.file, url: k.photo.url || "", isImg: k.photo.isImg } : null,
+        ot: k.others ? { name: k.others.file, url: k.others.url || "", isImg: k.others.isImg } : null,
+      };
+      const viewDoc = (title, doc) => {
+        if (!doc) return;
+        const preview = doc.url && doc.isImg
+          ? `<img class="kyc-prev-img" src="${doc.url}" alt="${esc(doc.file)}" />`
+          : `<div class="kyc-prev-box">${I.doc}<b>${esc(doc.file)}</b><small>${doc.url ? "Uploaded file ready" : "Demo document preview"}</small></div>`;
+        openSheet(`
+          <h3>${esc(title)}</h3>
+          ${preview}
+          <div class="kv">
+            ${doc.type ? `<span><small>Document Type</small><b>${esc(doc.type)}</b></span>` : ""}
+            ${doc.number ? `<span><small>Document Number</small><b>${esc(doc.number)}</b></span>` : ""}
+            <span><small>File Name</small><b>${esc(doc.file)}</b></span>
+            <span><small>Status</small><b class="ok-txt">Uploaded</b></span>
+          </div>
+          ${doc.url ? `<a class="btn ghost" href="${doc.url}" target="_blank" rel="noopener">Open file</a>` : ""}
+          <button class="btn ghost" data-x>Close</button>`, (sh) => $("[data-x]", sh).addEventListener("click", closeSheet));
+      };
+      V("#kIdFile").addEventListener("change", () => { const f = validFile(V("#kIdFile"), V("#kIdFn")); if (f) files.id = f; });
+      V("#kAdFile").addEventListener("change", () => { const f = validFile(V("#kAdFile"), V("#kAdFn")); if (f) files.ad = f; });
+      V("#kPhFile").addEventListener("change", () => { const f = validFile(V("#kPhFile"), V("#kPhFn")); if (f) files.ph = f; });
+      V("#kOtFile").addEventListener("change", () => { const f = validFile(V("#kOtFile"), V("#kOtFn")); if (f) files.ot = f; });
+
+      V("#kIdView").addEventListener("click", () => viewDoc("Identity Proof", k.identity));
+      V("#kAdView").addEventListener("click", () => viewDoc("Address Proof", k.address));
+      V("#kPhView").addEventListener("click", () => viewDoc("User Passport Photo", k.photo));
+      V("#kOtView").addEventListener("click", () => viewDoc("Others", k.others));
+
+      $$("[data-toggle]", root).forEach((b) => b.addEventListener("click", () => {
+        const p = V(`#${b.dataset.toggle}`);
+        const open = !p.hidden;
+        p.hidden = open;
+        b.setAttribute("aria-expanded", !open);
+      }));
+      V("#kIdType").addEventListener("change", () => { V("#kIdSub").hidden = !V("#kIdType").value; });
+      V("#kAdType").addEventListener("change", () => { V("#kAdSub").hidden = !V("#kAdType").value; });
+
+      V("#kIdSave").addEventListener("click", () => {
+        const type = V("#kIdType").value, num = V("#kIdNum").value.trim();
+        if (!type) return toast("Select an Identity Proof type", "error");
+        if (num.length < 4) return toast("Enter a valid document number", "error");
+        const f = files.id || { name: `${type.toLowerCase().replace(/\s+/g, "_")}.pdf`, url: "", isImg: false };
+        k.identity = { type, number: num, file: f.name, url: f.url, isImg: f.isImg, verified: true };
+        V("#kIdSt").textContent = `${type} · ${num} (${f.name})`;
+        V("#kIdFn").textContent = f.name;
+        V("#kIdView").hidden = false;
+        toast("Identity Proof saved (demo)", "success");
+      });
+      V("#kAdSave").addEventListener("click", () => {
+        const type = V("#kAdType").value, num = V("#kAdNum").value.trim();
+        if (!type) return toast("Select an Address Proof type", "error");
+        if (num.length < 4) return toast("Enter a valid document number", "error");
+        const f = files.ad || { name: `${type.toLowerCase().replace(/\s+/g, "_")}.pdf`, url: "", isImg: false };
+        k.address = { type, number: num, file: f.name, url: f.url, isImg: f.isImg, verified: true };
+        V("#kAdSt").textContent = `${type} · ${num} (${f.name})`;
+        V("#kAdFn").textContent = f.name;
+        V("#kAdView").hidden = false;
+        toast("Address Proof saved (demo)", "success");
+      });
+      V("#kPhSave").addEventListener("click", () => {
+        const f = files.ph || { name: "passport_photo.jpg", url: "", isImg: true };
+        k.photo = { file: f.name, url: f.url, isImg: f.isImg, verified: true };
+        V("#kPhSt").textContent = f.name;
+        V("#kPhFn").textContent = f.name;
+        V("#kPhView").hidden = false;
+        toast("Passport Photo saved (demo)", "success");
+      });
+      V("#kOtSave").addEventListener("click", () => {
+        const f = files.ot || { name: "other_document.pdf", url: "", isImg: false };
+        k.others = { file: f.name, url: f.url, isImg: f.isImg, verified: true };
+        V("#kOtSt").textContent = f.name;
+        V("#kOtFn").textContent = f.name;
+        V("#kOtView").hidden = false;
+        toast("Document saved (demo)", "success");
+      });
       return root;
     },
 
@@ -1670,7 +2127,7 @@
               <button data-m="plans">${I.wifi}<span>Available Plan</span>${I.chev}</button>
               <button data-m="team">${I.users}<span>Switch team <small>(demo)</small></span>${I.chev}</button>
               <button data-m="device">${I.phone}<span>Device binding</span>${I.chev}</button>
-              <button data-m="reset">${I.refresh}<span>Reset demo sign ups <small id="regN"></small></span>${I.chev}</button>
+              <button data-m="reset">${I.refresh}<span>Reset demo sign ups <small>(demo)</small><small id="regN"></small></span>${I.chev}</button>
               <button class="danger" data-act="logout">${I.logout}<span>Logout</span>${I.chev}</button>
             </div>
             <p class="more-note">Indinet Care · Demo build</p>
@@ -1695,7 +2152,7 @@
         <h3 class="center">Device binding</h3>
         <p class="sheet-p center">Employee ID <b>${esc(sess.emp)}</b> is bound to <b>${fmtMobile(sess.mobile)}</b>.<br/>Only this number receives your login OTP. To change it, contact your administrator.</p>
         <button class="btn ghost" data-x>Close</button>`, (sh) => $("[data-x]", sh).addEventListener("click", closeSheet)));
-      $('[data-m="reset"]', root).addEventListener("click", () => confirmSheet("Reset demo sign ups", [["Staff signed up in this browser", String(Registry.count())], ["Kept", `${fmtMobile(DEMO_MOBILE)} · ${DEMO_EMP}`]], "Reset", () => {
+      $('[data-m="reset"]', root).addEventListener("click", () => confirmSheet("Reset demo sign ups (demo)", [["Staff signed up in this browser", String(Registry.count())], ["Kept", `${fmtMobile(DEMO_MOBILE)} · ${DEMO_EMP}`]], "Reset", () => {
         const mine = sess.mobile !== DEMO_MOBILE;
         Registry.reset();
         toast("Demo sign ups cleared", "success");
@@ -1709,6 +2166,50 @@
   /* =====================================================================
      6. Sheets and flows shared by several screens
      ===================================================================== */
+
+  // Shared MAC details + MAC Reset sheet
+  function openMacSheet(c) {
+    openSheet(`
+      <h3>MAC Details & Reset</h3>
+      <div class="kv">
+        <span><small>User</small><b>${esc(c.user)}</b></span>
+        <span><small>Current MAC</small><b>${esc(c.mac)}</b></span>
+      </div>
+      <label class="fl"><small>Remarks (optional)</small>
+        <textarea id="mrRem" rows="3" maxlength="200" placeholder="Why is the MAC being reset? e.g. customer replaced the router" data-nofocus="1"></textarea></label>
+      <small class="pg-mini" id="mrCnt">0/200</small>
+      <div class="btn-row"><button class="btn ghost" data-x>Cancel</button><button class="btn" id="mrGo">${I.router}Reset MAC</button></div>`, (sh) => {
+      const t = $("#mrRem", sh);
+      t.addEventListener("input", () => { $("#mrCnt", sh).textContent = `${t.value.length}/200`; });
+      $("[data-x]", sh).addEventListener("click", closeSheet);
+      $("#mrGo", sh).addEventListener("click", () => {
+        const remark = t.value.trim(), old = c.mac;
+        closeSheet();
+        c.mac = "Not bound";
+        devOf(c).macResets.unshift({ at: new Date(), by: meStaff().name, old, remark });
+        busy("Resetting MAC…", `MAC reset${remark ? " with remark" : ""}. Ask the customer to reconnect the router (demo)`);
+      });
+    });
+  }
+
+  // Shared Device Details / "Not our router" opener
+  function openDeviceView(c) {
+    const d = devOf(c);
+    if (d.isIndinet) { go("device", { id: c.id }); return; }
+    openSheet(`
+      <h3>Not our router</h3>
+      <p class="sh-p">This customer uses their own ONT / router, so Indinet device telemetry (signal, Wi-Fi, connected devices) is not available.</p>
+      <div class="kv">
+        <span><small>Status</small><b>${d.on ? "Online" : "Offline"}</b></span>
+        <span><small>WAN IP</small><b>${esc(d.wanIp)}</b></span>
+        <span><small>Connection</small><b>${esc(d.wanType)}</b></span>
+        <span><small>Gateway</small><b>${esc(d.gateway)}</b></span>
+        <span><small>MAC</small><b>${esc(c.mac === "Not bound" ? d.mac : c.mac)}</b></span>
+      </div>
+      <button class="btn ghost" data-x>Close</button>`, (sh) => {
+      $("[data-x]", sh).addEventListener("click", closeSheet);
+    });
+  }
 
   // Customer → Invoice (current plan)
   function openInvoice(c) {
