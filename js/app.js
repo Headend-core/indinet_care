@@ -302,7 +302,7 @@
     </header>`;
 
   function navHTML(tab) {
-    const B = [["home", I.home, "Home"], ["cases", I.ticket, "Case Management"], ["kyc", I.doc, "KYC"], ["profile", I.user, "Profile"]];
+    const B = [["home", I.home, "Home"], ["newCase", I.ticket, "Case Creation"], ["createCustomer", I.userPlus, "New Customer"], ["kyc", I.doc, "KYC"]];
     return `<nav class="nav">${B.map(([k, ic, l]) => `<button class="${k === tab ? "on" : ""}" data-nav="${k}" aria-label="${l}"${k === tab ? ' aria-current="page"' : ""}>${ic}<span>${l}</span></button>`).join("")}</nav>`;
   }
   function bindNav(root, tab) {
@@ -310,8 +310,7 @@
       const t = b.dataset.nav;
       if (t === tab) { const sc = $(".scroll", root); if (sc) sc.scrollTo({ top: 0, behavior: "smooth" }); return; }
       if (t === "home") return goHome();
-      // from the home screen push the tab; from another tab swap it, so Back always returns to Home
-      if (stack.length > 1 && (tab === "cases" || tab === "kyc" || tab === "profile")) { stack.pop(); history.replaceState({ depth: stack.length }, ""); stack.push({ name: t, params: {} }); render("fwd"); return; }
+      if (stack.length > 1 && tab === "kyc" && t === "kyc") return;
       go(t);
     }));
   }
@@ -335,6 +334,7 @@
   // Assignment rule (user, 2026-12-07): Customer Support can assign a case to anyone;
   // everyone else can assign only within their own team.
   const canAssignTo = (s) => !!s && (myTeam() === D.SUPPORT_TEAM || s.team === myTeam());
+  const canViewStatusReports = () => (D.REPORT_TEAMS || []).includes(myTeam());
   // Customer's router / ONT: read-only telemetry, generated once per customer (all fictional).
   // Real app: GET /customers/:id/device (TR-069 / ACS data). Staff can only view it, never change it.
   function devOf(c) {
@@ -780,7 +780,6 @@
             <span class="count" id="cnt"></span>
           </div>
           <div class="scroll"><div class="list" id="list"></div></div>
-          <button class="fab fab-pill" id="fab" aria-label="New Case">${I.plus}<span>New Case</span></button>
           ${navHTML("cases")}
         </section>`);
       const inTab = (c) => (!status || c.status === status) &&
@@ -824,7 +823,6 @@
       }));
       $("#cq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
       $("#mine", root).addEventListener("change", (e) => { mine = e.target.checked; draw(); });
-      $("#fab", root).addEventListener("click", () => go("newCase"));
       bindNav(root, "cases");
       draw();
       return root;
@@ -971,12 +969,6 @@
                 <label class="fl" id="ceResF"><small>Resolution Code *</small><select id="ceRes"><option value="">Select Resolution Code</option>${optList(RESOLUTION_CODES, c.resolutionCode || "")}</select></label>
                 <label class="fl" id="ceRootF"><small>Root Cause *</small><select id="ceRoot"><option value="">Select Root Cause</option>${optList(ROOT_CAUSES, c.rootCause || "")}</select></label>
               </div>
-              <div id="ceCloseRemF" hidden>
-                <label class="fl"><small>Completion / Closure Remarks * (min 20 characters)</small>
-                  <textarea id="ceCloseRem" rows="3" maxlength="300" placeholder="Describe the fix or closure reason (at least 20 characters)…"></textarea>
-                </label>
-                <small class="ce-rcnt" id="ceCloseCnt">0/20 min</small>
-              </div>
               <h5 class="ce-h5">Assigned to</h5>
               <label class="fl" id="ceToF"><select id="ceTo" aria-label="Assign to">
                 <option value="">Not assigned</option>
@@ -984,27 +976,26 @@
                 ${curOther}
                 ${options}
               </select></label>
-              <p class="ce-who" id="ceWho"></p>
-              <p class="ce-rule" id="ceRule">${I.users}<span>${isSupport ? "Customer Support can assign to any team" : `You can assign only to <b>${esc(me.team)}</b> members`}</span></p>
-              <p class="ce-rule ce-locked" id="ceLocked" hidden>${I.alert}<span>This case is <b>Closed</b>. Status cannot be changed, but you can still add remarks below.</span></p>
+              <label class="fl" id="ceRemF"><small id="ceRemLbl">Remarks (optional)</small>
+                <textarea id="ceRem" rows="3" maxlength="300" placeholder="Write a remark (visit update, customer call, fix done…)"></textarea>
+                <small class="ce-rcnt" id="ceCnt">0/300</small>
+              </label>
+              <p class="ce-rule ce-locked" id="ceLocked" hidden>${I.alert}<span>This case is <b>Closed</b>. Status cannot be changed.</span></p>
               <p class="hint err" id="ceErr"></p>
               <button class="btn" id="ceSave" disabled><span class="lbl">Save changes</span></button>
             </div>
             <h4 class="sec-h">Remarks <small id="ceN"></small></h4>
-            <div class="card ce-add" id="ceAddF">
-              <textarea id="ceRem" rows="3" maxlength="300" placeholder="Write a remark (visit update, customer call, fix done…)"></textarea>
-              <div class="ce-add-b"><small id="ceCnt">0/300</small><button class="btn sm" id="ceAdd">${I.plus}Add remark</button></div>
-            </div>
             <div class="tl" id="tl"></div>
           </div>
         </section>`);
       const V = (s) => $(s, root);
       const sel = V("#ceTo"), save = V("#ceSave"), err = V("#ceErr"), rem = V("#ceRem");
-      const resSel = V("#ceRes"), rootSel = V("#ceRoot"), closeRem = V("#ceCloseRem");
+      const resSel = V("#ceRes"), rootSel = V("#ceRoot");
       sel.value = to;
       const staffOf = (emp) => STAFF.find((s) => s.emp === emp);
-      const needsClosureRem = () => st !== c.status && (st === "done" || st === "closed");
-      const changed = () => c.status !== "closed" && (st !== c.status || to !== (c.toEmp || (c.assigned ? "?" : "")) || (st === "done" && (resSel.value !== (c.resolutionCode || "") || rootSel.value !== (c.rootCause || ""))));
+      const needsMin20 = () => st !== c.status && (st === "done" || st === "closed");
+      const hasRemark = () => rem.value.trim().length >= 3;
+      const changed = () => c.status !== "closed" && (st !== c.status || to !== (c.toEmp || (c.assigned ? "?" : "")) || (st === "done" && (resSel.value !== (c.resolutionCode || "") || rootSel.value !== (c.rootCause || ""))) || hasRemark());
       const sync = () => {
         const locked = c.status === "closed";
         $$("[data-st]", root).forEach((b) => {
@@ -1018,12 +1009,10 @@
         resSel.disabled = locked;
         rootSel.disabled = locked;
         V("#ceDoneF").hidden = locked || st !== "done";
-        V("#ceCloseRemF").hidden = locked || !needsClosureRem();
+        V("#ceRemF").hidden = locked;
+        V("#ceRemLbl").textContent = needsMin20() ? "Remarks * (min 20 characters)" : "Remarks (optional)";
         V("#ceLocked").hidden = !locked;
-        V("#ceRule").hidden = locked;
         save.hidden = locked;
-        const s = staffOf(to);
-        V("#ceWho").innerHTML = s ? `${I.phone}${esc(s.name)} · ${s.mobile}${s.emp === me.emp ? " (you)" : ` · ${esc(s.team)}`}` : "";
         save.disabled = !changed();
         err.textContent = "";
       };
@@ -1047,15 +1036,10 @@
       sel.addEventListener("change", () => { to = sel.value; sync(); });
       resSel.addEventListener("change", sync);
       rootSel.addEventListener("change", sync);
-      closeRem.addEventListener("input", () => { V("#ceCloseCnt").textContent = `${closeRem.value.trim().length}/20 min`; });
-      rem.addEventListener("input", () => { V("#ceCnt").textContent = `${rem.value.length}/300`; });
-      V("#ceAdd").addEventListener("click", () => {
-        const t = rem.value.trim();
-        if (t.length < 3) { shake(V("#ceAddF")); toast("Write a remark first (at least 3 characters)", "error"); return; }
-        addRemark(t);
-        rem.value = ""; V("#ceCnt").textContent = "0/300";
-        drawLog();
-        toast("Remark added (demo)", "success");
+      rem.addEventListener("input", () => {
+        const len = rem.value.trim().length;
+        V("#ceCnt").textContent = needsMin20() ? `${len}/20 min` : `${rem.value.length}/300`;
+        save.disabled = !changed();
       });
       save.addEventListener("click", async () => {
         if (c.status === "closed" || save.classList.contains("loading") || !changed()) return;
@@ -1065,9 +1049,9 @@
           if (!resSel.value) { shake(V("#ceResF")); err.textContent = "Select a Resolution Code"; return; }
           if (!rootSel.value) { shake(V("#ceRootF")); err.textContent = "Select a Root Cause"; return; }
         }
-        const cRem = closeRem.value.trim();
-        if (needsClosureRem() && cRem.length < 20) {
-          shake(V("#ceCloseRemF"));
+        const t = rem.value.trim();
+        if (needsMin20() && t.length < 20) {
+          shake(V("#ceRemF"));
           err.textContent = `Write at least 20 characters in remarks before marking as ${CASE_STATUS[st]}`;
           return;
         }
@@ -1094,11 +1078,6 @@
           c.log.push({ kind: "status", text: `Status changed: ${CASE_STATUS[c.status]} → ${CASE_STATUS[st]}${extra}`, by: me.name, at: new Date(now.getTime() + 1) });
           c.status = st;
         }
-        if (cRem.length >= 20) {
-          c.log.push({ kind: "remark", text: cRem, by: me.name, at: new Date(now.getTime() + 2) });
-          closeRem.value = ""; V("#ceCloseCnt").textContent = "0/20 min";
-        }
-        const t = rem.value.trim();   // a remark typed but not added yet is saved too
         if (t.length >= 3) { addRemark(t); rem.value = ""; V("#ceCnt").textContent = "0/300"; }
         drawLog(); sync();
         toast(`Case ${c.id} updated (demo)`, "success");
@@ -1132,7 +1111,6 @@
             <label class="search">${I.search}<input id="q" type="search" placeholder="Search Mobile / User / ID…" aria-label="Search customers" /></label>
           </div>
           <div class="scroll"><div class="list" id="list"></div><p class="more-note" id="note"></p></div>
-          <button class="fab fab-pill" data-new aria-label="New Customer">${I.plus}<span>New Customer</span></button>
           ${navHTML("")}
         </section>`);
       const q = $("#q", root), qBy = $("#qBy", root);
@@ -1195,7 +1173,6 @@
       }));
       q.addEventListener("input", draw);
       qBy.addEventListener("change", draw);
-      $("[data-new]", root).addEventListener("click", () => go("createCustomer"));
       bindNav(root, "");
       draw();
       if (state.custNew) {
@@ -1630,13 +1607,8 @@
     /* ---- Subscriber / Business Report ---- */
     report() {
       const C = OFFICE.counts;
-      const subSum = (k) => LCO_STATS.reduce((n, l) => n + l.history[l.history.length - 1][k], 0);
-      const st = [["active", "Active", subSum("active")], ["inactive", "Inactive", subSum("inactive")], ["suspended", "Suspended", subSum("suspended")]];
-      const max = Math.max(...st.map((x) => x[2]));
-      const byPlan = PLANS.map((p) => [p.name.replace("INDINET_", ""), D.customers.filter((c) => c.plan === p.name).length]);
-      const pmax = Math.max(1, ...byPlan.map((x) => x[1]));
-      const cs = ["open", "wip", "done", "closed"].map((k) => [CASE_STATUS[k], D.cases.filter((c) => c.status === k).length, k]);
-      const csTot = Math.max(1, cs.reduce((n, x) => n + x[1], 0));
+      const stF = repInit("today"), csF = repInit("today");
+      const openCases = D.cases.filter((c) => c.status === "open" || c.status === "wip").length;
       const root = el(`
         <section class="app" data-screen="report">
           ${subHead("Subscriber Report", "", esc(OFFICE.name))}
@@ -1644,22 +1616,135 @@
             <div class="kpis">
               <div class="card kpi"><small>Total customers</small><b>${C.customers}</b></div>
               <button class="card kpi" data-renew="7"><small>Expiring in 7 days ›</small><b>${expiring(7).length}</b></button>
-              <div class="card kpi"><small>Open cases</small><b>${cs[0][1] + cs[1][1]}</b></div>
+              <div class="card kpi"><small>Open cases</small><b>${openCases}</b></div>
               <button class="card kpi" data-view="online"><small>Online now ›</small><b>${C.online}</b></button>
             </div>
             <h4 class="sec-h">Customers by status</h4>
-            <div class="card bars">${st.map(([k, l, n]) => `<button class="bar" data-view="${k}"><span>${l}</span><i><em class="b-${k}" style="width:${Math.max(2, (n / max) * 100)}%"></em></i><b>${n}</b></button>`).join("")}</div>
-            <h4 class="sec-h">Customers by plan <small>(demo sample)</small></h4>
-            <div class="card bars">${byPlan.map(([l, n]) => `<div class="bar"><span>${l}</span><i><em class="b-plan" style="width:${Math.max(2, (n / pmax) * 100)}%"></em></i><b>${n}</b></div>`).join("")}</div>
-            <h4 class="sec-h">Cases</h4>
-            <div class="card stackbar"><div class="sb">${cs.map(([l, n, k]) => `<i class="cs-${k}" style="flex:${n || 0.001}"></i>`).join("")}</div>
-              <div class="sb-legend">${cs.map(([l, n, k]) => `<span><i class="cs-${k}"></i>${l} <b>${n}</b> <small>(${Math.round((n / csTot) * 100)}%)</small></span>`).join("")}</div>
+            <div class="card bars rep-card" id="repStCard">
+              ${repFilterHTML("st", stF)}
+              <div class="rep-bars" id="repStBars"></div>
             </div>
-            <button class="btn ghost" data-toast="Report download (demo)">${I.doc}Download report</button>
+            <h4 class="sec-h">Cases</h4>
+            <div class="card stackbar rep-card" id="repCsCard">
+              ${repFilterHTML("cs", csF)}
+              <div id="repCsBody"></div>
+            </div>
           </div>
         </section>`);
+      const drawSt = () => {
+        const allowDrill = canViewStatusReports();
+        const list = D.customers.filter((c) => repInRange(c.statusAt || c.activated, stF.from, stF.to));
+        const st = [
+          ["active", "Active", list.filter((c) => c.status === "active" || c.status === "new").length],
+          ["inactive", "Inactive", list.filter((c) => c.status === "inactive" || c.status === "expired").length],
+          ["suspended", "Suspended", list.filter((c) => c.status === "suspended").length],
+        ];
+        const max = Math.max(1, ...st.map((x) => x[2]));
+        $("#repStBars", root).innerHTML = st.map(([k, l, n]) => allowDrill
+          ? `<button class="bar" data-sr="${k}"><span>${l}</span><i><em class="b-${k}" style="width:${n ? Math.max(4, (n / max) * 100) : 0}%"></em></i><b>${n}</b>${I.chev}</button>`
+          : `<div class="bar bar-ro"><span>${l}</span><i><em class="b-${k}" style="width:${n ? Math.max(4, (n / max) * 100) : 0}%"></em></i><b>${n}</b></div>`
+        ).join("") + (allowDrill ? "" : `<p class="ce-rule">${I.alert}<span>Detailed reports are for <b>Team Lead</b> &amp; <b>Customer Support</b> only.</span></p>`);
+        if (allowDrill) {
+          $$("[data-sr]", $("#repStBars", root)).forEach((b) => b.addEventListener("click", () => {
+            go("statusReport", { kind: b.dataset.sr, range: stF.kind, from: stF.from, to: stF.to, month: stF.month, year: stF.year });
+          }));
+        }
+      };
+      const drawCs = () => {
+        const list = D.cases.filter((c) => repInRange(c.at, csF.from, csF.to));
+        const cs = ["open", "wip", "done", "closed"].map((k) => [CASE_STATUS[k], list.filter((c) => c.status === k).length, k]);
+        const csTot = Math.max(1, cs.reduce((n, x) => n + x[1], 0));
+        $("#repCsBody", root).innerHTML = `
+          <div class="sb">${cs.map(([l, n, k]) => `<i class="cs-${k}" style="flex:${n || 0.001}"></i>`).join("")}</div>
+          <div class="sb-legend">${cs.map(([l, n, k]) => `<span><i class="cs-${k}"></i>${l} <b>${n}</b> <small>(${list.length ? Math.round((n / csTot) * 100) : 0}%)</small></span>`).join("")}</div>`;
+      };
+      wireRepFilter(root, "st", stF, drawSt);
+      wireRepFilter(root, "cs", csF, drawCs);
+      drawSt(); drawCs();
       $$("[data-view]", root).forEach((b) => b.addEventListener("click", () => go("customers", { view: b.dataset.view })));
       $("[data-renew]", root).addEventListener("click", () => go("customers", { view: "renewal", days: 7 }));
+      return root;
+    },
+
+    /* ---- Status Report (Active / Inactive / Suspended): Date filter, Table, Download Excel (.xlsx) & CSV ---- */
+    statusReport({ kind = "active", range = "today", from = "", to = "", month = null, year = null } = {}) {
+      const fState = repInit(range, from, to, month, year);
+      const title = { active: "Active Report", inactive: "Inactive Report", suspended: "Suspended Report" }[kind] || "Status Report";
+      const matchStatus = (c) => kind === "active" ? (c.status === "active" || c.status === "new")
+        : kind === "inactive" ? (c.status === "inactive" || c.status === "expired")
+        : c.status === "suspended";
+      const cols = kind === "active"
+        ? ["SL No", "Customer Name", "Customer ID", "Phone Number", "Plan", "Activation Date", "Expiry Date", "Renewal Date", "Reseller Name", "Partner Code", "Partner Name"]
+        : kind === "inactive"
+          ? ["SL No", "Customer Name", "Customer ID", "Phone Number", "Last Plan", "Activation Date", "Expiry Date", "Renewal Date", "Reseller Name", "Partner Code", "Partner Name"]
+          : ["SL No", "Customer Name", "Customer ID", "Phone Number", "Last Plan", "Activation Date", "Suspended Date", "Expiry Date", "Renewal Date", "Partner Code", "Partner Name"];
+      const rowOf = (c, idx) => {
+        const base = [String(idx + 1), `${c.title} ${c.name}`, c.userId || `USR${1000 + c.id}`, c.mobile];
+        if (kind === "active") return [...base, c.plan, dmy(c.activated), dmy(c.expiry), dmy(c.packPurchasedAt), c.lcoName || "Indinet Direct", c.lcoCode, c.lcoName];
+        if (kind === "inactive") return [...base, c.plan, dmy(c.activated), dmy(c.expiredAt || c.expiry), "—", "—", c.lcoCode, c.lcoName];
+        return [...base, c.plan, dmy(c.activated), dmy(c.suspendedAt), "—", "—", c.lcoCode, c.lcoName];
+      };
+      const root = el(`
+        <section class="app" data-screen="status-report">
+          ${subHead(title, "", esc(OFFICE.name))}
+          <div class="scroll pad">
+            <div class="card rep-card">
+              ${repFilterHTML("sr", fState)}
+              <p class="sr-period" id="srPeriod"></p>
+            </div>
+            <div class="card sr-tbl-card">
+              <div class="sr-tbl-wrap">
+                <table class="sr-tbl" id="srTbl">
+                  <thead><tr>${cols.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+                  <tbody id="srBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="btn-row sr-acts">
+              <button class="btn ghost" id="srXlsx">${I.doc}Download Excel</button>
+              <button class="btn" id="srCsv">${I.doc}Download CSV</button>
+            </div>
+          </div>
+        </section>`);
+      let currentRows = [];
+      const fmtDmyStr = (s) => s ? s.split("-").reverse().join("-") : "";
+      const draw = () => {
+        const list = D.customers.filter((c) => matchStatus(c) && repInRange(c.statusAt || c.activated, fState.from, fState.to));
+        currentRows = list.map(rowOf);
+        $("#srPeriod", root).textContent = `Showing ${list.length} customer${list.length === 1 ? "" : "s"} · ${fmtDmyStr(fState.from)} to ${fmtDmyStr(fState.to)}`;
+        $("#srBody", root).innerHTML = currentRows.length
+          ? currentRows.map((r) => `<tr>${r.map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`).join("")
+          : `<tr><td colspan="${cols.length}" class="sr-empty">No ${kind} customers in this date range.</td></tr>`;
+      };
+      wireRepFilter(root, "sr", fState, draw);
+      $("#srXlsx", root).addEventListener("click", () => {
+        if (!canViewStatusReports()) { toast("Only Team Lead and Customer Support can download Excel reports", "error"); return; }
+        const bytes = buildXlsx(title, [cols, ...currentRows]);
+        try {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+          a.download = `${kind}_report_${fState.from}_to_${fState.to}.xlsx`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } catch (e) { /* fallback */ }
+        toast(`Downloaded ${title} Excel (.xlsx) (demo)`, "success");
+      });
+      $("#srCsv", root).addEventListener("click", () => {
+        if (!canViewStatusReports()) { toast("Only Team Lead and Customer Support can download reports", "error"); return; }
+        const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
+        const csv = "\uFEFF" + [cols.map(q).join(","), ...currentRows.map((r) => r.map(q).join(","))].join("\r\n");
+        try {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+          a.download = `${kind}_report_${fState.from}_to_${fState.to}.csv`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } catch (e) { /* fallback */ }
+        toast(`Downloaded ${title} CSV (demo)`, "success");
+      });
+      draw();
       return root;
     },
 
@@ -1920,7 +2005,7 @@
     custKyc({ id } = {}) {
       const c = findCust(id);
       if (!c.kyc) c.kyc = { identity: null, address: null, photo: null, others: null };
-      const k = c.kyc;
+      const k = c.kyc, canView = canViewStatusReports();
       const optList = (a, val) => a.map((x) => `<option value="${esc(x)}"${x === val ? " selected" : ""}>${esc(x)}</option>`).join("");
       const root = el(`
         <section class="app" data-screen="cust-kyc">
@@ -1940,7 +2025,7 @@
                   <label class="kyc-up"><input type="file" id="kIdFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kIdFn">${esc(k.identity ? k.identity.file : "Choose file (JPEG / PDF)")}</span></span></label>
                   <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
                   <div class="kyc-acts">
-                    <button class="btn ghost sm" id="kIdView"${k.identity ? "" : " hidden"}>${I.eye}View</button>
+                    <button class="btn ghost sm" id="kIdView"${canView && k.identity ? "" : " hidden"}>${I.eye}View</button>
                     <button class="btn sm" id="kIdSave">Save Identity Proof</button>
                   </div>
                 </div>
@@ -1961,7 +2046,7 @@
                   <label class="kyc-up"><input type="file" id="kAdFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kAdFn">${esc(k.address ? k.address.file : "Choose file (JPEG / PDF)")}</span></span></label>
                   <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
                   <div class="kyc-acts">
-                    <button class="btn ghost sm" id="kAdView"${k.address ? "" : " hidden"}>${I.eye}View</button>
+                    <button class="btn ghost sm" id="kAdView"${canView && k.address ? "" : " hidden"}>${I.eye}View</button>
                     <button class="btn sm" id="kAdSave">Save Address Proof</button>
                   </div>
                 </div>
@@ -1979,7 +2064,7 @@
                 <label class="kyc-up"><input type="file" id="kPhFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kPhFn">${esc(k.photo ? k.photo.file : "Choose file (JPEG / PDF)")}</span></span></label>
                 <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
                 <div class="kyc-acts">
-                  <button class="btn ghost sm" id="kPhView"${k.photo ? "" : " hidden"}>${I.eye}View</button>
+                  <button class="btn ghost sm" id="kPhView"${canView && k.photo ? "" : " hidden"}>${I.eye}View</button>
                   <button class="btn sm" id="kPhSave">Save Photo</button>
                 </div>
               </div>
@@ -1996,7 +2081,7 @@
                 <label class="kyc-up"><input type="file" id="kOtFile" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" /><span class="btn ghost sm">${I.plus}<span id="kOtFn">${esc(k.others ? k.others.file : "Choose file (JPEG / PDF)")}</span></span></label>
                 <small class="kyc-note">Only JPEG and PDF can be uploaded · Max limit 1 MB</small>
                 <div class="kyc-acts">
-                  <button class="btn ghost sm" id="kOtView"${k.others ? "" : " hidden"}>${I.eye}View</button>
+                  <button class="btn ghost sm" id="kOtView"${canView && k.others ? "" : " hidden"}>${I.eye}View</button>
                   <button class="btn sm" id="kOtSave">Save Document</button>
                 </div>
               </div>
@@ -2020,6 +2105,7 @@
         ot: k.others ? { name: k.others.file, url: k.others.url || "", isImg: k.others.isImg } : null,
       };
       const viewDoc = (title, doc) => {
+        if (!canViewStatusReports()) { toast("Only Team Lead and Customer Support can view uploaded KYC documents", "error"); return; }
         if (!doc) return;
         const preview = doc.url && doc.isImg
           ? `<img class="kyc-prev-img" src="${doc.url}" alt="${esc(doc.file)}" />`
@@ -2063,7 +2149,7 @@
         k.identity = { type, number: num, file: f.name, url: f.url, isImg: f.isImg, verified: true };
         V("#kIdSt").textContent = `${type} · ${num} (${f.name})`;
         V("#kIdFn").textContent = f.name;
-        V("#kIdView").hidden = false;
+        V("#kIdView").hidden = !canView;
         toast("Identity Proof saved (demo)", "success");
       });
       V("#kAdSave").addEventListener("click", () => {
@@ -2074,7 +2160,7 @@
         k.address = { type, number: num, file: f.name, url: f.url, isImg: f.isImg, verified: true };
         V("#kAdSt").textContent = `${type} · ${num} (${f.name})`;
         V("#kAdFn").textContent = f.name;
-        V("#kAdView").hidden = false;
+        V("#kAdView").hidden = !canView;
         toast("Address Proof saved (demo)", "success");
       });
       V("#kPhSave").addEventListener("click", () => {
@@ -2082,7 +2168,7 @@
         k.photo = { file: f.name, url: f.url, isImg: f.isImg, verified: true };
         V("#kPhSt").textContent = f.name;
         V("#kPhFn").textContent = f.name;
-        V("#kPhView").hidden = false;
+        V("#kPhView").hidden = !canView;
         toast("Passport Photo saved (demo)", "success");
       });
       V("#kOtSave").addEventListener("click", () => {
@@ -2090,7 +2176,7 @@
         k.others = { file: f.name, url: f.url, isImg: f.isImg, verified: true };
         V("#kOtSt").textContent = f.name;
         V("#kOtFn").textContent = f.name;
-        V("#kOtView").hidden = false;
+        V("#kOtView").hidden = !canView;
         toast("Document saved (demo)", "success");
       });
       return root;
@@ -2145,7 +2231,9 @@
       $('[data-m="team"]', root).addEventListener("click", () => pickSheet("Act as which team? (demo)", D.TEAMS, (t) => {
         state.session.team = t; saveSession();
         $("#pTeam", root).textContent = t;
-        toast(t === D.SUPPORT_TEAM ? "Customer Support: you can assign cases to anyone (demo)" : `${t}: you can assign cases only within your team (demo)`, "success");
+        toast(t === D.SUPPORT_TEAM ? "Customer Support: full case assignment & detailed reports (demo)"
+          : t === "Team Lead" ? "Team Lead: detailed status reports & export enabled (demo)"
+          : `${t}: summary reports only, assign within your team (demo)`, "success");
       }));
       $('[data-m="device"]', root).addEventListener("click", () => openSheet(`
         <div class="sheet-ic">${I.shield}</div>
@@ -2166,6 +2254,114 @@
   /* =====================================================================
      6. Sheets and flows shared by several screens
      ===================================================================== */
+
+  // Shared Report Date-Range Filter (Today / Last Week / Last Month / Custom Month / Custom Range) + XLSX builder
+  const repYmd = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const repInRange = (dt, a, b) => { const s = repYmd(new Date(dt)); return (!a || s >= a) && (!b || s <= b); };
+  const repRangeFor = (kind, month, year) => {
+    const now = new Date(), t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (kind === "last_week") {
+      const dow = (t.getDay() + 6) % 7;
+      const mon = new Date(t); mon.setDate(t.getDate() - dow - 7);
+      const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+      return [repYmd(mon), repYmd(sun)];
+    }
+    if (kind === "last_month") return [repYmd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), repYmd(new Date(t.getFullYear(), t.getMonth(), 0))];
+    if (kind === "custom_month") return [repYmd(new Date(year, month, 1)), repYmd(new Date(year, month + 1, 0))];
+    return [repYmd(t), repYmd(t)];
+  };
+  const repInit = (kind = "today", from = "", to = "", month = null, year = null) => {
+    const now = new Date();
+    const m = month === null ? now.getMonth() : month;
+    const y = year === null ? now.getFullYear() : year;
+    if (!from || !to) { const [a, b] = repRangeFor(kind, m, y); from = a; to = b; }
+    return { kind, from, to, month: m, year: y };
+  };
+  const repFilterHTML = (id, s) => {
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const curY = new Date().getFullYear();
+    const YEARS = [curY - 2, curY - 1, curY, curY + 1];
+    const mode = s.kind === "custom" ? "range" : s.kind === "custom_month" ? "month" : "single";
+    return `
+      <div class="rep-flt mode-${mode}" id="${id}Flt">
+        <label class="rep-box"><small>Range</small>
+          <select id="${id}Rng" aria-label="Date range">
+            <option value="today"${s.kind === "today" ? " selected" : ""}>Today</option>
+            <option value="last_week"${s.kind === "last_week" ? " selected" : ""}>Last Week</option>
+            <option value="last_month"${s.kind === "last_month" ? " selected" : ""}>Last Month</option>
+            <option value="custom_month"${s.kind === "custom_month" ? " selected" : ""}>Custom Month</option>
+            <option value="custom"${s.kind === "custom" ? " selected" : ""}>Custom Range</option>
+          </select>
+        </label>
+        <label class="rep-box rep-rbox"${s.kind === "custom" ? "" : " hidden"}><small>From</small><input type="date" id="${id}From" value="${s.from}" aria-label="From date" /></label>
+        <label class="rep-box rep-rbox"${s.kind === "custom" ? "" : " hidden"}><small>To</small><input type="date" id="${id}To" value="${s.to}" aria-label="To date" /></label>
+        <label class="rep-box rep-mbox"${s.kind === "custom_month" ? "" : " hidden"}><small>Month</small>
+          <select id="${id}Mon" aria-label="Month">${MONTHS.map((m, i) => `<option value="${i}"${i === s.month ? " selected" : ""}>${m}</option>`).join("")}</select>
+        </label>
+        <label class="rep-box rep-mbox"${s.kind === "custom_month" ? "" : " hidden"}><small>Year</small>
+          <select id="${id}Yr" aria-label="Year">${YEARS.map((y) => `<option value="${y}"${y === s.year ? " selected" : ""}>${y}</option>`).join("")}</select>
+        </label>
+      </div>`;
+  };
+  const wireRepFilter = (root, id, s, redraw) => {
+    const flt = $(`#${id}Flt`, root), rng = $(`#${id}Rng`, root), f = $(`#${id}From`, root), t = $(`#${id}To`, root);
+    const mon = $(`#${id}Mon`, root), yr = $(`#${id}Yr`, root);
+    const syncBoxes = () => {
+      const isR = s.kind === "custom", isM = s.kind === "custom_month";
+      flt.className = `rep-flt mode-${isR ? "range" : isM ? "month" : "single"}`;
+      $$(".rep-rbox", flt).forEach((el) => { el.hidden = !isR; });
+      $$(".rep-mbox", flt).forEach((el) => { el.hidden = !isM; });
+    };
+    rng.addEventListener("change", () => {
+      s.kind = rng.value;
+      const [a, b] = repRangeFor(s.kind, s.month, s.year);
+      s.from = a; s.to = b; f.value = a; t.value = b;
+      syncBoxes(); redraw();
+    });
+    f.addEventListener("change", () => { s.from = f.value; redraw(); });
+    t.addEventListener("change", () => { s.to = t.value; redraw(); });
+    const onMY = () => {
+      s.month = +mon.value; s.year = +yr.value;
+      const [a, b] = repRangeFor("custom_month", s.month, s.year);
+      s.from = a; s.to = b; redraw();
+    };
+    mon.addEventListener("change", onMY);
+    yr.addEventListener("change", onMY);
+  };
+  function buildXlsx(sheetName, rows) {
+    const enc = new TextEncoder();
+    const xesc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const colName = (n) => { let s = ""; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, ri) =>
+      `<row r="${ri + 1}">${r.map((v, ci) => `<c r="${colName(ci)}${ri + 1}" t="inlineStr"><is><t>${xesc(v)}</t></is></c>`).join("")}</row>`
+    ).join("")}</sheetData></worksheet>`;
+    const entries = [
+      ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.worksheet+xml"/></Types>'],
+      ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xesc(sheetName.slice(0, 31))}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+      ["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+      ["xl/worksheets/sheet1.xml", sheetXml],
+    ];
+    const crc32 = (b) => { let c = -1; for (let i = 0; i < b.length; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0); } return (c ^ -1) >>> 0; };
+    const u16 = (n) => [n & 255, (n >> 8) & 255];
+    const u32 = (n) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255];
+    const local = [], central = [];
+    let off = 0;
+    entries.forEach(([name, body]) => {
+      const nb = enc.encode(name), db = enc.encode(body), crc = crc32(db);
+      const lh = new Uint8Array([0x50, 0x4b, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(crc), ...u32(db.length), ...u32(db.length), ...u16(nb.length), 0, 0]);
+      local.push(lh, nb, db);
+      const ch = new Uint8Array([0x50, 0x4b, 1, 2, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(crc), ...u32(db.length), ...u32(db.length), ...u16(nb.length), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(off)]);
+      central.push(ch, nb);
+      off += lh.length + nb.length + db.length;
+    });
+    const cdSize = central.reduce((s, a) => s + a.length, 0);
+    const eocd = new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...u16(entries.length), ...u16(entries.length), ...u32(cdSize), ...u32(off), 0, 0]);
+    const out = new Uint8Array(off + cdSize + eocd.length);
+    let p = 0;
+    [...local, ...central, eocd].forEach((a) => { out.set(a, p); p += a.length; });
+    return out;
+  }
 
   // Shared MAC details + MAC Reset sheet
   function openMacSheet(c) {

@@ -122,11 +122,13 @@
     const packPurchasedAt = new Date(Date.now() - (5 + Math.floor(r() * 25)) * DAY);
     const expiredAt = new Date(Date.now() - (2 + Math.floor(r() * 25)) * DAY);
     const suspendedAt = new Date(Date.now() - (3 + Math.floor(r() * 20)) * DAY);
+    const statusAgeDays = i < 7 ? 0 : i < 16 ? (4 + (i % 5)) : (12 + (i % 18));
+    const statusAt = new Date(Date.now() - statusAgeDays * DAY);
     return {
       id: i + 1, userId: `USR${1001 + i}`, name, title: i % 3 === 1 ? "Mrs" : "Mr",
       user: name === "NOC Office" ? "noc_office_test" : `${first}_${pick(["ftth", "fiber", "bb", "home"])}${i}`,
       mobile: "90001" + digits(5), status, lcoCode, lcoName,
-      packPurchasedAt, expiredAt, suspendedAt, kyc,
+      packPurchasedAt, expiredAt, suspendedAt, statusAt, kyc,
       online: (status === "active" || status === "new") && r() < 0.75,
       ott: r() < 0.6,
       plan: PLANS[i % 5].name,
@@ -167,8 +169,9 @@
   // GET /staff — Indinet staff a case can be assigned to (the logged-in staff member is added by the app as "Me")
   // Teams decide who a case can be handed to (see SCREENS.caseEdit):
   //   staff can assign a case only to members of their own team; Customer Support can assign to anyone.
-  const TEAMS = ["Field Team", "Customer Support", "Network Team", "Billing Team"];
+  const TEAMS = ["Field Team", "Customer Support", "Team Lead", "Network Team", "Billing Team"];
   const SUPPORT_TEAM = "Customer Support";
+  const REPORT_TEAMS = ["Customer Support", "Team Lead"];
   // GET /staff — people a case can be assigned to
   const STAFF = [
     { emp: "IND2041", name: "Tushar Mondal", mobile: "9000011122", role: "Field Technician", team: "Field Team" },
@@ -190,7 +193,8 @@
     const assigned = k % 4 !== 3;
     const status = k === 10 ? "closed" : !assigned ? "open" : k % 3 === 2 ? "done" : k % 3 === 1 ? "wip" : "open";
     const s = STAFF[k % 2];
-    const at = new Date(Date.now() - (k * 3 + r() * 2) * DAY - 4e7);
+    const caseAgeDays = k < 3 ? 0 : k < 7 ? (4 + (k % 4)) : (12 + (k % 14));
+    const at = new Date(Date.now() - caseAgeDays * DAY - (k < 3 ? 36e5 * (k + 1) : 0));
     const t = (h) => new Date(at.getTime() + h * 36e5);
     const log = [{ kind: "created", text: "Case created", by: "Customer care", at }];
     if (assigned) log.push({ kind: "assign", text: `Assigned to ${s.name}`, by: "NOC Desk", at: t(1) });
@@ -220,6 +224,6 @@
     PLANS, CUST_STATUS, CASE_STATUS, RESOLUTION_CODES, ROOT_CAUSES, CASE_REASONS, CASE_SUB_SUB, CASE_SUB_SUB_DEFAULT, VAS, ITEMS, LCOS, LCO_STATS, KYC_ID_OPTIONS, KYC_ADDR_OPTIONS,
     office: { name: "INDINET BROADBAND - KOLKATA ZONE 1", email: "kolkata.zone1@example.com",
       counts: { active: 200, inactive: 1, online: 196, expired: 150, customers: 352 } },
-    customers, cases, notifications, STAFF, TEAMS, SUPPORT_TEAM,
+    customers, cases, notifications, STAFF, TEAMS, SUPPORT_TEAM, REPORT_TEAMS,
   };
 })();
