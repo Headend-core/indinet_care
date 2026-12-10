@@ -18,7 +18,7 @@
   /* ---------- 1. Demo settings ---------- */
   const DEMO_OTP = "1111";            // every OTP in the demo
   const OTP_LEN = 4;
-  const DEMO_MOBILE = "9000000000";   // pre-registered staff phone
+  const DEMO_MOBILE = "9000000000";   // pre-registered staff phonmoe
   const DEMO_EMP = "IND1001";         // its Employee ID
   const RESEND_SECS = 30;
 
@@ -137,6 +137,14 @@
   const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
   const ago = (d) => { const m = Math.round((Date.now() - d) / 6e4); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
   const initials = (n) => String(n).split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "S";
+
+  const isKycImage = (file) => file.type === "image/jpeg" || /\.jpe?g$/i.test(file.name);
+  function kycFileError(file) {
+    if (!file) return "Choose a JPEG or PDF file";
+    if (!isKycImage(file) && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) return "Only JPEG and PDF files are allowed";
+    if (file.size > 1024 * 1024) return "File size must be 1 MB or less";
+    return "";
+  }
 
   function el(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 
@@ -747,7 +755,7 @@
         const g = b.dataset.go;
         if (g === "search") go("customers", { focus: true });
         else if (g === "sub") go("lcoList", { tab: sst });
-        else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : cst === "closed" ? "closed" : "all", status: cst === "open" ? "open" : "" });
+        else if (g === "cmp") go("cases", { tab: cst === "wip" ? "wip" : cst === "done" ? "completed" : cst });
         else if (g === "report") go("report");
         else if (g === "newCase") go("newCase");
         else if (g === "createCustomer") go("createCustomer");
@@ -761,40 +769,44 @@
       return root;
     },
 
-    /* ---- Case Management: Work in Progress / Unassigned / Completed / Closed / All ---- */
-    cases({ tab = "wip", status = "", mine = false, q = "" } = {}) {
+    /* ---- Case Management ---- */
+    cases({ tab = "all", showClosed = tab === "closed", mine = false, q = "", by = "", user = "" } = {}) {
       // Remember tab / filters in this screen's stack entry, so Back from Edit Case returns to the same view
       const here = stack[stack.length - 1];
-      const remember = () => { here.params = { tab, status, mine, q }; };
-      const TABS = [["wip", "Work in Progress"], ["unassigned", "Unassigned"], ["completed", "Completed"], ["closed", "Closed"], ["all", "All"]];
+      const remember = () => { here.params = { tab, showClosed, mine, q, by, user }; };
+      const TABS = [["all", "All"], ["open", "Open"], ["wip", "WIP"], ["unassigned", "Unassigned"], ["completed", "Completed"]];
+      if (showClosed) TABS.push(["closed", "Closed"]);
+      const SEARCH = [["", "Select"], ["ticket", "Ticket no"], ["userId", "User ID"], ["mobile", "Mobile"], ["ip", "IP"]];
       const root = el(`
         <section class="app" data-screen="cases">
           ${subHead("Case Management")}
           <div class="tabs" role="tablist">
             ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
           </div>
-          <label class="search">${I.search}<input id="cq" type="search" value="${esc(q)}" placeholder="Search by ID, name, user, status, staff, remarks…" aria-label="Search cases" /></label>
+          <div class="search-row">
+            <select id="cqBy" class="search-by" aria-label="Search by">${SEARCH.map(([key, label]) => `<option value="${key}" ${key === by ? "selected" : ""}>${label}</option>`).join("")}</select>
+            <label class="search">${I.search}<input id="cq" type="search" value="${esc(q)}" placeholder="${by ? "Search cases" : "Select search type first"}" aria-label="Search cases" ${by ? "" : "disabled"} /></label>
+          </div>
           <div class="casebar">
             <label class="check"><input type="checkbox" id="mine" ${mine ? "checked" : ""} /><span>My Case</span></label>
-            <button class="chip" id="stChip" ${status ? "" : "hidden"} aria-label="Remove status filter">Status: ${CASE_STATUS[status] || ""} ${I.x}</button>
             <span class="count" id="cnt"></span>
           </div>
           <div class="scroll"><div class="list" id="list"></div></div>
           ${navHTML("cases")}
         </section>`);
-      const inTab = (c) => (!status || c.status === status) &&
-        (tab === "all" || (tab === "wip" ? c.status === "wip" : tab === "unassigned" ? !c.assigned : tab === "closed" ? c.status === "closed" : c.status === "done"));
-      const caseHay = (c) => [
-        c.id, c.cust, c.user, c.mobile, c.email, c.cat, c.type, c.reason, c.sub, c.subSub,
-        c.status, CASE_STATUS[c.status], c.assigned ? c.to : "Not assigned unassigned", c.toEmp,
-        c.resolutionCode, c.rootCause, c.remarks, stamp(c.at),
-        ...(c.log || []).flatMap((e) => [e.text, e.by]),
-      ].filter(Boolean).join(" ").toLowerCase();
-      $("#stChip", root).addEventListener("click", (e) => { status = ""; e.currentTarget.hidden = true; draw(); });
+      const inTab = (c) => tab === "all" || (tab === "unassigned" ? !c.assigned : c.status === (tab === "completed" ? "done" : tab));
+      const matchQuery = (c, term) => {
+        if (!by || term.length < 2) return true;
+        if (by === "ticket") return c.id.toLowerCase().includes(term);
+        const customer = D.customers.find((entry) => entry.user === c.user);
+        if (by === "mobile") return String(c.mobile || customer?.mobile || "").includes(term);
+        if (by === "userId") return (customer?.userId || "").toLowerCase().includes(term);
+        return !!customer && devOf(customer).wanIp.includes(term);
+      };
       const draw = () => {
         remember();
         const qq = q.trim().toLowerCase();
-        const list = D.cases.filter((c) => inTab(c) && (!mine || c.mine) && (qq.length < 2 || caseHay(c).includes(qq)));
+        const list = D.cases.filter((c) => inTab(c) && (!user || c.user === user) && (!mine || c.mine) && matchQuery(c, qq));
         $("#cnt", root).textContent = `${list.length} case${list.length === 1 ? "" : "s"}`;
         $("#list", root).innerHTML = list.length
           ? list.map((c) => `
@@ -821,6 +833,15 @@
         $$("[data-tab]", root).forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
         draw();
       }));
+      $("#cqBy", root).addEventListener("change", (e) => {
+        by = e.target.value;
+        const input = $("#cq", root);
+        q = input.value = "";
+        input.disabled = !by;
+        input.placeholder = by ? "Search cases" : "Select search type first";
+        if (by) input.focus();
+        draw();
+      });
       $("#cq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
       $("#mine", root).addEventListener("change", (e) => { mine = e.target.checked; draw(); });
       bindNav(root, "cases");
@@ -1191,7 +1212,7 @@
       return root;
     },
 
-    /* ---- Create Customer (General Information) ---- */
+    /* ---- Create Customer ---- */
     createCustomer() {
       const F = [
         ["bName", "Name", "text", true, 'maxlength="40" autocomplete="off"'],
@@ -1202,18 +1223,39 @@
         ["bCaf", "CAF Number", "text", false, 'maxlength="20"'],
         ["bGst", "GST Number", "text", false, 'maxlength="15" autocapitalize="characters"'],
         ["bAadhaar", "Aadhaar Card Number", "text", false, 'inputmode="numeric" maxlength="14"'],
-        ["bAddr", "Installation Address", "text", false, 'maxlength="80"'],
+        ["bLut", "LUT Number", "text", false, 'maxlength="30"'],
+        ["bPan", "PAN Number", "text", false, 'maxlength="10"'],
+        ["bDob", "Date of Birth", "date", false, ""],
       ];
+      const addressOptions = {
+        India: {
+          "West Bengal": ["Kolkata", "Howrah", "Hooghly", "North 24 Parganas", "South 24 Parganas"],
+          Bihar: ["Patna", "Gaya", "Muzaffarpur"],
+          Odisha: ["Khordha", "Cuttack", "Puri"],
+          Jharkhand: ["Ranchi", "Dhanbad", "Bokaro"],
+        },
+      };
+      const documents = [
+        ["identity", "Identity Proof", KYC_ID_OPTIONS],
+        ["address", "Address Proof", KYC_ADDR_OPTIONS],
+        ["photo", "User Passport Photo"],
+        ["others", "Others"],
+      ];
+      const field = (id, label, attrs = "", required = false) => `<label class="fl"><small>${label}${required ? " *" : ""}</small><input id="${id}" ${attrs} ${required ? "required" : ""}/></label>`;
+      const select = (id, label, options) => `<label class="fl"><small>${label}</small><select id="${id}"><option value="">Select ${label.replace(/ \*$/, "")}</option>${options.map((option) => `<option>${esc(option)}</option>`).join("")}</select></label>`;
+      const step = (number, title, content) => `<details class="cc-step"${number === 1 ? " open" : ""}>
+        <summary><span class="cc-step-number">${number}</span><span>${title}</span>${I.chev}</summary>
+        <div class="cc-step-content">${content}</div>
+      </details>`;
       const root = el(`
         <section class="app" data-screen="create-customer">
           ${subHead("Create Customer")}
-          <div class="scroll pad">
-            <div class="card form-sec">
-              <h5 class="step">${I.check}General Information</h5>
+          <div class="scroll pad cc-steps">
+            ${step(1, "General Information", `
               <label class="fl"><small>Title</small><select id="bTitle">${["Mr", "Mrs", "Ms", "Dr"].map((t) => `<option>${t}</option>`).join("")}</select></label>
               ${F.map(([id, l, type, req, attrs]) => `
                 <label class="fl${id === "bMob" ? " with-otp" : ""}"><small>${l}${req ? " *" : ""}</small>
-                  <input id="${id}" type="${type}" ${attrs} placeholder="${l}" />
+                  <input id="${id}" type="${type}" ${attrs} ${req ? "required" : ""} placeholder="${l}" />
                   ${id === "bMob" ? `<button type="button" class="in-otp" id="bSendOtp">Send OTP</button>` : ""}
                 </label>
                 ${id === "bMob" ? `
@@ -1225,22 +1267,119 @@
                     </div>
                   </div>
                   <p class="who cc-mob-ok" id="bMobOk" hidden>${I.check}Mobile verified</p>` : ""}`).join("")}
-              <p class="hint" id="cerr"></p>
-              <button class="btn" id="bSave"><span class="lbl">Save</span></button>
-            </div>
-            <p class="more-note">Demo • The customer is kept only in this browser tab</p>
+            `)}
+            ${step(2, "Address Information", `
+              ${field("bAddr", "Address", 'maxlength="120"', true)}
+              ${field("bPin", "Pincode", 'inputmode="numeric" maxlength="6"', true)}
+              ${field("bCity", "City", 'maxlength="60"', true)}
+              ${select("bCountry", "Country *", Object.keys(addressOptions))}
+              ${select("bState", "State *", [])}
+              ${select("bDistrict", "District *", [])}
+            `)}
+            ${step(3, "Network Location Information", `
+              <h5>Location Information</h5>
+              ${select("bArea", "Service Area", ["Demo Area 1", "Demo Area 2"])}
+              ${select("bLevel", "Associated level", ["Demo Level 1", "Demo Level 2"])}
+              <div class="cc-coordinates">
+                ${field("bLat", "Latitude", 'type="number" min="-90" max="90" step="any"')}
+                ${field("bLon", "Longitude", 'type="number" min="-180" max="180" step="any"')}
+              </div>
+              <h5>Network Information</h5>
+              ${select("bNetwork", "Network Type", ["Portal", "Demo Network"])}
+            `)}
+            ${step(4, "Additional Information", `
+              ${select("bPartner", "Partner/Reseller Employee", ["Demo Employee 1", "Demo Employee 2"])}
+              ${select("bPlan", "Plan", PLANS.map((plan) => plan.name))}
+            `)}
+            ${step(5, "Documents", `
+              <label class="fl"><small>Document</small>
+                <select id="cc-doc-type"><option value="">Select document</option>
+                  ${documents.map(([key, label]) => `<option value="${key}">${label}${key === "others" ? " (optional)" : " *"}</option>`).join("")}
+                </select>
+              </label>
+              ${documents.map(([key, label, types]) => `<fieldset class="cc-document" data-cc-doc="${key}" hidden>
+                <legend>${label}</legend>
+                ${types ? select(`cc-${key}-type`, "Proof Type *", types) + field(`cc-${key}-number`, "Document Number", 'maxlength="40"', true) : ""}
+                <label class="cc-doc-upload">
+                  <input id="cc-${key}-file" type="file" accept=".jpg,.jpeg,.pdf,image/jpeg,application/pdf" aria-label="Choose file for ${label}" ${key === "others" ? "" : "required"} />
+                  <span class="cc-doc-icon">${I.doc}</span>
+                  <span><b data-cc-file-name>Choose file</b><small>JPEG or PDF, up to 1 MB</small></span>
+                  ${I.plus}
+                </label>
+              </fieldset>`).join("")}
+            `)}
+            <p class="more-note">Demo: the customer is kept only in this browser tab.</p>
+          </div>
+          <div class="actbar cc-save">
+            <p class="hint err" id="cerr" role="status"></p>
+            <button class="btn" id="bSave"><span class="lbl">Save</span></button>
           </div>
         </section>`);
       const v = (id) => $("#" + id, root);
       const err = $("#cerr", root), btn = $("#bSave", root);
       const sendBtn = v("bSendOtp"), otpBox = v("bOtpBox"), otpInp = v("bOtp"), mobOk = v("bMobOk");
-      let otpVerified = false, verifiedMob = "";
-      const fail = (id, msg) => { const i = v(id); shake(i.closest(".fl") || otpBox); err.textContent = msg; err.className = "hint err"; toast(msg, "error"); i.focus(); };
+      let otpVerified = false, verifiedMob = "", sentMob = "";
+      const steps = $$(".cc-step", root);
+      const openStep = (section) => steps.forEach((step) => { step.open = step === section; });
+      steps.forEach((section) => $("summary", section).addEventListener("click", (event) => {
+        event.preventDefault();
+        const open = !section.open;
+        openStep(open ? section : null);
+        if (open) section.scrollIntoView({ block: "start" });
+      }));
+      const country = v("bCountry"), stateSelect = v("bState"), district = v("bDistrict");
+      const fillAddressOptions = (control, placeholder, values) => {
+        control.replaceChildren(new Option(placeholder, ""), ...values.map((value) => new Option(value, value)));
+        control.disabled = values.length === 0;
+      };
+      const updateDistricts = () => {
+        const districts = addressOptions[country.value]?.[stateSelect.value] || [];
+        fillAddressOptions(district, stateSelect.value ? "Select District" : "Select State first", districts);
+      };
+      const updateStates = () => {
+        const states = Object.keys(addressOptions[country.value] || {});
+        fillAddressOptions(stateSelect, country.value ? "Select State" : "Select Country first", states);
+        updateDistricts();
+      };
+      country.value = "India";
+      country.addEventListener("change", updateStates);
+      stateSelect.addEventListener("change", updateDistricts);
+      updateStates();
+
+      const docSelect = v("cc-doc-type"), docPanels = $$("[data-cc-doc]", root);
+      const showDocument = (key) => {
+        docSelect.value = key;
+        docPanels.forEach((panel) => { panel.hidden = panel.dataset.ccDoc !== key; });
+      };
+      docSelect.addEventListener("change", () => showDocument(docSelect.value));
+      docPanels.forEach((panel) => {
+        const input = $('input[type="file"]', panel);
+        const label = $("[data-cc-file-name]", panel);
+        input.addEventListener("change", () => {
+          const file = input.files[0];
+          const error = file && kycFileError(file);
+          if (error) { input.value = ""; toast(error, "error"); }
+          label.textContent = input.files[0]?.name || "Choose file";
+        });
+      });
+      const fail = (id, msg) => {
+        const input = v(id), panel = input.closest("[data-cc-doc]");
+        openStep(input.closest(".cc-step"));
+        if (panel) showDocument(panel.dataset.ccDoc);
+        shake(input.closest(".fl, .cc-doc-upload") || otpBox);
+        err.textContent = msg;
+        toast(msg, "error");
+        input.focus();
+      };
       digitsOnly(v("bMob"), 10);
       digitsOnly(otpInp, 4);
       digitsOnly(v("bTel"), 12);
+      digitsOnly(v("bPin"), 6);
       v("bMob").addEventListener("input", () => {
-        if (otpVerified && v("bMob").value !== verifiedMob) {
+        if (sentMob && v("bMob").value !== sentMob) {
+          sentMob = "";
+          otpBox.hidden = true;
+          otpInp.value = "";
           otpVerified = false; verifiedMob = "";
           mobOk.hidden = true;
           sendBtn.disabled = false; sendBtn.textContent = "Send OTP"; sendBtn.classList.remove("ok");
@@ -1251,6 +1390,7 @@
         if (!isMobile(mob)) return fail("bMob", "Enter a valid 10-digit mobile number");
         otpVerified = false; verifiedMob = "";
         mobOk.hidden = true;
+        sentMob = mob;
         otpBox.hidden = false;
         otpInp.value = "";
         sendBtn.textContent = "Resend";
@@ -1260,6 +1400,7 @@
       });
       v("bVerifyOtp").addEventListener("click", () => {
         const mob = v("bMob").value;
+        if (!sentMob || sentMob !== mob) return fail("bMob", "Send an OTP to this mobile number first");
         if (otpInp.value.trim() !== DEMO_OTP) {
           shake(otpBox);
           otpInp.value = "";
@@ -1276,8 +1417,7 @@
       v("bAadhaar").addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").slice(0, 12); e.target.value = d.replace(/(\d{4})(?=\d)/g, "$1 "); });
       v("bGst").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 15); });
       v("bUser").addEventListener("input", (e) => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ""); });
-      btn.addEventListener("click", async () => {
-        if (btn.classList.contains("loading")) return;
+      btn.addEventListener("click", () => {
         const name = v("bName").value.trim(), mob = v("bMob").value, user = v("bUser").value.trim();
         const email = v("bEmail").value.trim(), gst = v("bGst").value, aad = v("bAadhaar").value.replace(/\s/g, "");
         if (name.length < 2) return fail("bName", "Enter the customer name");
@@ -1288,20 +1428,43 @@
         if (email && !isEmail(email)) return fail("bEmail", "Enter a valid email");
         if (gst && gst.length !== 15) return fail("bGst", "GST Number must be 15 characters");
         if (aad && aad.length !== 12) return fail("bAadhaar", "Aadhaar Card Number must be 12 digits");
+        const value = (id) => v(id).value.trim();
+        for (const [id, label] of [["bAddr", "address"], ["bCity", "city"], ["bCountry", "country"], ["bState", "state"], ["bDistrict", "district"]]) {
+          if (!value(id)) return fail(id, `${v(id).tagName === "SELECT" ? "Select" : "Enter"} the ${label}`);
+        }
+        if (!/^\d{6}$/.test(value("bPin"))) return fail("bPin", "Enter a 6-digit pincode");
+        if (!v("bLat").validity.valid) return fail("bLat", "Latitude must be between -90 and 90");
+        if (!v("bLon").validity.valid) return fail("bLon", "Longitude must be between -180 and 180");
+        const uploads = [];
+        for (const [key, label, types] of documents) {
+          const type = types ? value(`cc-${key}-type`) : "";
+          const number = types ? value(`cc-${key}-number`) : "";
+          if (types && !types.includes(type)) return fail(`cc-${key}-type`, `Select a document type for ${label}`);
+          if (types && number.length < 4) return fail(`cc-${key}-number`, `Enter a valid document number for ${label}`);
+          const fileId = `cc-${key}-file`, file = v(fileId).files[0];
+          if (key === "others" && !file) continue;
+          const error = kycFileError(file);
+          if (error) return fail(fileId, `${label}: ${error}`);
+          uploads.push({ key, type, number, file });
+        }
+        const kyc = { others: null, ...Object.fromEntries(uploads.map(({ key, type, number, file }) => [
+          key, { ...(type ? { type, number } : {}), file: file.name, url: URL.createObjectURL(file), isImg: isKycImage(file), verified: true },
+        ])) };
+        const plan = PLANS.find((entry) => entry.name === value("bPlan"));
         err.textContent = "";
-        setLoading(btn, true);
-        await wait(1000);
-        setLoading(btn, false);
         const c = {
           id: Math.max(0, ...D.customers.map((x) => x.id)) + 1,
           userId: `USR${1001 + D.customers.length}`,
           name, title: v("bTitle").value, user, mobile: mob, status: "new", online: false, ott: false,
           lcoCode: D.LCOS[0][0], lcoName: D.LCOS[0][1],
-          plan: "—", expiry: new Date(Date.now() + 30 * 864e5), email: email || "—",
+          plan: plan?.name || "—", expiry: new Date(Date.now() + (plan?.days || 30) * 864e5), email: email || "—",
           activated: new Date(), packPurchasedAt: new Date(), expiredAt: new Date(), suspendedAt: new Date(),
-          balance: "0.00", address: v("bAddr").value.trim() || "—", mac: "Not bound",
-          kyc: { identity: null, address: null, photo: null, others: null },
-          docs: [["Aadhaar Card", !!aad], ["Address Proof", false], ["Photo", false], ["CAF Form", !!v("bCaf").value.trim()]], items: [],
+          balance: "0.00", address: [value("bAddr"), value("bCity"), value("bDistrict"), value("bState"), value("bPin"), value("bCountry")].filter(Boolean).join(", "), mac: "Not bound",
+          telephone: value("bTel"), caf: value("bCaf"), gst, aadhaar: aad, lut: value("bLut"),
+          pan: value("bPan"), dateOfBirth: value("bDob"),
+          location: { serviceArea: value("bArea"), associatedLevel: value("bLevel"), latitude: value("bLat"), longitude: value("bLon"), networkType: value("bNetwork") },
+          partnerEmployee: value("bPartner"), kyc,
+          docs: [["Aadhaar Card", !!aad || kyc.identity.type === "Aadhar Card"], ["Address Proof", true], ["Photo", true], ["CAF Form", !!value("bCaf")]], items: [],
         };
         D.customers.push(c);
         OFFICE.counts.customers += 1;
@@ -1380,7 +1543,7 @@
         mac: () => openMacSheet(c),
         docs: () => go("custKyc", { id: c.id }),
         device: () => openDeviceView(c),
-        caseHistory: () => go("cases", { tab: "all", q: c.user }),
+        caseHistory: () => go("cases", { user: c.user }),
       };
       $('[data-b="case"]', root).addEventListener("click", () => go("newCase", { user: c.user }));
       draw();
@@ -1399,12 +1562,9 @@
             <div class="dv-hero" id="dvHero"></div>
             <div class="dv-quick" id="dvQuick"></div>
             <div class="card dv-ping">
-              <div class="dv-ping-h"><span class="tic t2">${I.ping}</span><span><b>Ping test</b><small>Check that the customer's router answers</small></span></div>
-              <div class="seg sm" role="radiogroup" aria-label="Ping target">
-                <button role="radio" data-pt="router">Router</button><button role="radio" data-pt="gw">Gateway</button><button role="radio" data-pt="net">Internet</button>
-              </div>
+              <div class="dv-ping-h"><span class="tic t2">${I.ping}</span><span><b>Ping Diagnostic</b><small>Check whether an IP address responds (demo)</small></span></div>
               <div class="dv-ping-row">
-                <span class="dv-ping-ip" id="pIp"></span>
+                <label class="dv-ping-ip">Target IP <input id="pIp" type="text" inputmode="decimal" autocomplete="off" placeholder="IPv4 address" value="${d.on ? esc(d.wanIp) : ""}" /></label>
                 <label class="dv-pk">Packets <select id="pN" aria-label="Packets"><option>4</option><option>10</option></select></label>
                 <button class="btn sm" id="pGo">${I.ping}Start ping</button>
               </div>
@@ -1437,13 +1597,19 @@
             <b>${esc(d.model)}</b><small>${esc(d.kind)}</small>
             <span class="dv-st ${d.on ? "on" : ""}">${d.on ? `● Online · up ${dur(Date.now() - d.bootAt)}` : `● Offline · last seen ${ago(d.lastSeen)}`}</span>
           </div>
-          <button class="dv-sync" id="dvSync" aria-label="Refresh device data">${I.refresh}<small>Synced ${ago(d.syncedAt)}</small></button>`;
+          <button class="dv-sync" id="dvSync" aria-label="Refresh device data">${I.refresh}<small>${Date.now() - d.syncedAt < 60000 ? "Refreshed just now" : `Refreshed ${ago(d.syncedAt)}`}</small></button>`;
         V("#dvQuick").innerHTML = [
-          [I.wifi, "Signal", sg()[0], d.on ? `${d.rx.toFixed(2)} dBm` : "—", sg()[1]],
-          [I.users, "Connected", d.clients.filter((x) => x.on).length, "devices", "ok"],
-          [I.trend, "Optical power", d.on ? `RX ${d.rx.toFixed(2)}` : "—", d.on ? `TX +${d.tx.toFixed(2)} dBm` : "—", sg()[1]],
-          [I.temp, "Temperature", d.on ? `${d.temp}°C` : "—", d.on ? (d.temp >= 60 ? "Hot" : "Normal") : "", d.temp >= 60 ? "bad" : "ok"],
-        ].map(([ic, l, v, s2, cls]) => `<div class="dq"><span class="dq-l">${ic}${l}</span><b class="sg-${cls}">${v}</b><small>${s2}</small></div>`).join("");
+          [I.router, "Hostname / IP", esc(d.wanIp), "WAN IP", ""],
+          [I.trend, "TX signal", d.on ? `${d.tx.toFixed(2)} dBm` : "—", "Optical transmit power", ""],
+          [I.users, "Connected devices", d.on ? d.clients.filter((x) => x.on).length : 0, "Active devices", "ok"],
+          [I.wifi, "RX signal", d.on ? `${d.rx.toFixed(2)} dBm` : "—", sg()[0], sg()[1]],
+        ].map(([ic, l, v, s2, cls], index) => `<button type="button" class="dq" data-quick-tab="${["overview", "perf", "clients", "perf"][index]}"><span class="dq-l">${ic}${l}</span><b class="sg-${cls}">${v}</b><small>${s2}</small></button>`).join("");
+        $$("[data-quick-tab]", root).forEach((card) => card.addEventListener("click", () => {
+          tab = card.dataset.quickTab;
+          drawTab();
+          V(`[data-tab="${tab}"]`).focus({ preventScroll: true });
+          V(".dv-tabs").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        }));
         V("#dvSync").addEventListener("click", refresh);
       };
       const TABV = {
@@ -1540,13 +1706,13 @@
       async function refresh() {
         const btn = V("#dvSync");
         if (btn.classList.contains("spin")) return;
-        btn.classList.add("spin"); $("small", btn).textContent = "Syncing…";
+        btn.classList.add("spin"); $("small", btn).textContent = "Refreshing…";
         await wait(1000);
         if (!root.isConnected) return;
         const j = (v, k, lo, hi) => Math.max(lo, Math.min(hi, Math.round(v + (Math.random() - 0.5) * k)));
         if (d.on) {
           Object.assign(d, { cpu: j(d.cpu, 14, 3, 95), mem: j(d.mem, 6, 20, 95), temp: j(d.temp, 3, 35, 75), down: j(d.down, d.cap * 0.2, 1, d.cap), up: j(d.up, d.cap * 0.06, 1, d.cap),
-            rx: +(d.rx + (Math.random() - 0.5) * 0.4).toFixed(2) });
+            rx: +(d.rx + (Math.random() - 0.5) * 0.4).toFixed(2), tx: +(d.tx + (Math.random() - 0.5) * 0.2).toFixed(2) });
           d.clients.forEach((x) => { if (x.on && x.rssi != null) x.rssi = j(x.rssi, 6, -88, -35); if (x.on) { x.down += Math.round(Math.random() * 40); x.up += Math.round(Math.random() * 8); } });
         }
         d.syncedAt = Date.now();
@@ -1554,41 +1720,43 @@
         toast(d.on ? "Device data refreshed (demo)" : "Device is offline. Showing the last known data", d.on ? "success" : "");
       }
 
-      // Ping test
-      const TARGET = { router: () => (d.on ? d.wanIp : "100.64.x.x"), gw: () => d.gateway, net: () => "8.8.8.8" };
-      let pt = "router", pinging = false;
-      const syncPt = () => {
-        $$("[data-pt]", root).forEach((b) => { const on = b.dataset.pt === pt; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-        V("#pIp").innerHTML = `${{ router: "Customer router", gw: "Indinet gateway", net: "Google DNS" }[pt]}<b>${TARGET[pt]()}</b>`;
-      };
-      $$("[data-pt]", root).forEach((b) => b.addEventListener("click", () => { if (!pinging) { pt = b.dataset.pt; syncPt(); } }));
+      // Simulated ping diagnostic. This never sends network requests.
+      let pinging = false;
       V("#pGo").addEventListener("click", async () => {
         if (pinging) return;
+        const input = V("#pIp"), ip = input.value.trim();
+        const octets = ip.split(".");
+        if (octets.length !== 4 || octets.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) {
+          toast("Enter a valid IPv4 address", "error");
+          input.focus();
+          return;
+        }
         pinging = true;
-        const btn = V("#pGo"), term = V("#term"), sum = V("#pSum"), N = +V("#pN").value, ip = TARGET[pt]();
+        const btn = V("#pGo"), term = V("#term"), sum = V("#pSum"), N = +V("#pN").value;
+        input.disabled = V("#pN").disabled = true;
         btn.disabled = true; btn.innerHTML = `${I.ping}Pinging…`;
-        $$("[data-pt]", root).forEach((b) => { b.disabled = true; });
         term.hidden = false; sum.hidden = true;
         term.innerHTML = `<p class="cmd">$ ping ${ip} -c ${N} -s 56</p>`;
-        const weak = d.rx < -25, reach = d.on;   // an offline router answers nothing (the gateway / internet still answer from the NOC)
-        const base = { router: weak ? 26 : 4, gw: 2, net: 14 }[pt], jit = { router: weak ? 40 : 6, gw: 3, net: 12 }[pt];
+        const router = ip === d.wanIp || ip === d.lanIp;
+        const weak = router && d.rx < -25;
+        const base = router ? (weak ? 26 : 4) : 14, jit = router ? (weak ? 40 : 6) : 12;
         const times = [];
         for (let k = 1; k <= N; k++) {
           await wait(650);
           if (!root.isConnected) return;
-          const lost = (pt === "router" && !reach) || (pt === "router" && weak && Math.random() < 0.25);
+          const lost = (router && !d.on) || (weak && Math.random() < 0.25);
           const t = Math.round(base + Math.random() * jit);
           if (!lost) times.push(t);
           term.insertAdjacentHTML("beforeend", lost ? `<p class="lost">Request timed out. (seq=${k})</p>`
-            : `<p>64 bytes from ${ip}: seq=${k} ttl=${pt === "net" ? 117 : 64} time=<b class="${t > 50 ? "bad" : t > 20 ? "mid" : ""}">${t} ms</b></p>`);
+            : `<p>64 bytes from ${ip}: seq=${k} ttl=64 time=<b class="${t > 50 ? "bad" : t > 20 ? "mid" : ""}">${t} ms</b></p>`);
           term.scrollTop = term.scrollHeight;
         }
         const ok = times.length, loss = Math.round(((N - ok) / N) * 100);
         const avg = ok ? Math.round(times.reduce((a, x) => a + x, 0) / ok) : 0;
-        const [verdict, cls, why] = !ok ? ["Unreachable", "bad", pt === "router" ? "The router did not answer. It may be switched off, or the fibre is cut. Ask the customer to check the power and the PON light, or create a case." : "No reply."]
-          : loss >= 20 || avg > 50 ? ["Poor", "bad", "Replies are slow or packets are lost. A weak fibre signal causes lag and drops. Check the Rx power and the drop wire."]
+        const [verdict, cls, why] = !ok ? ["Unreachable", "bad", router ? "The router did not answer. It may be switched off, or the fibre is cut. Ask the customer to check the power and the PON light, or create a case." : "No reply."]
+          : loss >= 20 || avg > 50 ? ["Poor", "bad", "Replies are slow or packets are lost."]
           : loss > 0 || avg > 20 ? ["Fair", "mid", "The connection works but is not perfect. Keep an eye on it."]
-          : ["Good", "ok", "The router answers quickly with no packet loss."];
+          : ["Good", "ok", "The target answers quickly with no packet loss."];
         sum.hidden = false;
         sum.innerHTML = `
           <div class="ps-h"><b class="sg-${cls}">${verdict}</b><small>${ip}</small></div>
@@ -1599,12 +1767,12 @@
           </div>
           <p class="ps-why">${why}</p>`;
         btn.disabled = false; btn.innerHTML = `${I.refresh}Ping again`;
-        $$("[data-pt]", root).forEach((b) => { b.disabled = false; });
+        input.disabled = V("#pN").disabled = false;
         pinging = false;
       });
 
       $("#dvSpeed", root).addEventListener("click", () => go("speedTest", { id: c.id }));
-      syncPt(); drawHero(); drawTab();
+      drawHero(); drawTab();
       return root;
     },
 
@@ -2020,7 +2188,7 @@
               <div class="lco-chart-h"><b>Last 6 months + Current (tap a month)</b><small id="lrSub"></small></div>
               <div class="lco-bars" id="lrBars"></div>
             </div>
-            <h4 class="sec-h">Monthly breakdown</h4>
+            <h4 class="sec-h">Monthly summary</h4>
             <div class="card lco-tbl" id="lrTbl"></div>
           </div>
         </section>`);
@@ -2032,7 +2200,7 @@
           <div class="card kpi"><small>Suspended (${esc(cur.m)})</small><b class="bad-txt">${cur.suspended}</b></div>`;
         const vals = lco.history.map((h) => h[metric]);
         const max = Math.max(1, ...vals);
-        const lbl = { active: "Active boxes", inactive: "Inactive boxes", suspended: "Suspended boxes" }[metric];
+        const lbl = { active: "Active Subscribers", inactive: "Inactive Subscribers", suspended: "Suspended Subscribers" }[metric];
         $("#lrSub", root).textContent = lbl;
         $("#lrBars", root).innerHTML = lco.history.map((h, idx) => {
           const pct = Math.max(8, Math.round((h[metric] / max) * 100));
@@ -2065,9 +2233,9 @@
         txt(40, 804, 16, `Trends of LCO - ${lco.code} (${lco.name})`, true);
         txt(40, 788, 9, `${OFFICE.name} · 7-Month Summary & Breakdown`, false);
         const charts = [
-          ["active", "Active Boxes", [0.07, 0.64, 0.42], 650],
-          ["inactive", "Inactive Boxes", [0.88, 0.54, 0.0], 510],
-          ["suspended", "Suspended Boxes", [0.88, 0.21, 0.29], 370],
+          ["active", "Active Subscribers", [0.07, 0.64, 0.42], 650],
+          ["inactive", "Inactive Subscribers", [0.88, 0.54, 0.0], 510],
+          ["suspended", "Suspended Subscribers", [0.88, 0.21, 0.29], 370],
         ];
         charts.forEach(([key, label, [r, g, b], baseY]) => {
           txt(40, baseY + 95, 11, label, true);
@@ -2267,11 +2435,10 @@
       const validFile = (inp, fnEl) => {
         const f = inp.files && inp.files[0];
         if (!f) return null;
-        const okType = f.type === "image/jpeg" || f.type === "application/pdf" || /\.(jpe?g|pdf)$/i.test(f.name);
-        if (!okType) { toast("Only JPEG and PDF files are allowed", "error"); inp.value = ""; return null; }
-        if (f.size > 1024 * 1024) { toast("File size must be 1 MB or less", "error"); inp.value = ""; return null; }
+        const error = kycFileError(f);
+        if (error) { toast(error, "error"); inp.value = ""; return null; }
         fnEl.textContent = f.name;
-        return { name: f.name, url: URL.createObjectURL(f), isImg: f.type === "image/jpeg" || /\.jpe?g$/i.test(f.name) };
+        return { name: f.name, url: URL.createObjectURL(f), isImg: isKycImage(f) };
       };
       const files = {
         id: k.identity ? { name: k.identity.file, url: k.identity.url || "", isImg: k.identity.isImg } : null,

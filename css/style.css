@@ -770,7 +770,7 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 .dv-sync small { font-size: 9.5px; opacity: .85; white-space: nowrap; }
 .dv-sync.spin svg { animation: spin .9s linear infinite; }
 .dv-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 12px; }
-.dq { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; display: grid; line-height: 1.25; }
+.dq { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; display: grid; line-height: 1.25; text-align: start; color: var(--text); cursor: pointer; }
 .dq-l { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .dq-l svg { width: 14px; height: 14px; }
 .dq b { font-size: 17px; margin-top: 3px; }
@@ -782,7 +782,7 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 .dv-ping .seg { margin-bottom: 10px; }
 .dv-ping-row { display: flex; align-items: center; gap: 8px; }
 .dv-ping-ip { flex: 1; min-width: 0; display: grid; font-size: 11px; color: var(--muted); line-height: 1.3; }
-.dv-ping-ip b { color: var(--text); font-size: 13px; font-family: ui-monospace, Consolas, monospace; }
+.dv-ping-ip input { width: 100%; min-width: 0; padding: 6px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .dv-pk { display: grid; font-size: 10.5px; color: var(--muted); }
 .dv-pk select { border: 1px solid var(--line); background: var(--input-bg); border-radius: 8px; padding: 4px 6px; font-weight: 600; }
 .dv-ping-row .btn { width: auto; min-height: 40px; padding: 0 14px; font-size: 13px; }
@@ -1047,6 +1047,29 @@ button.card.cust { width: 100%; text-align: left; }
 .kyc-prev-box small { font-size: 11.5px; color: var(--muted); }
 
 /* Create Customer: Send OTP + OTP verify box */
+.cc-steps { padding-top: 6px; }
+.cc-step { position: relative; margin-left: 14px; border-left: 1px solid var(--line); }
+.cc-step:last-of-type { border-left-color: transparent; }
+.cc-step summary { display: grid; grid-template-columns: 29px minmax(0, 1fr) 16px; align-items: center; gap: 10px; min-height: 54px; margin-left: -15px; padding: 7px 0; cursor: pointer; font-size: 13px; font-weight: 700; }
+.cc-step summary::-webkit-details-marker { display: none; }
+.cc-step summary > svg { width: 16px; height: 16px; color: var(--muted); }
+.cc-step[open] summary { color: var(--primary); }
+.cc-step[open] summary > svg { transform: rotate(90deg); }
+.cc-step-number { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 50%; background: var(--primary); color: #fff; font-size: 12px; }
+.cc-step-content { padding: 6px 0 10px 24px; }
+.cc-step-content h5 { margin: 4px 0 12px; font-size: 13px; }
+.cc-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cc-document { min-width: 0; margin: 18px 0 4px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.cc-document legend { padding: 0 5px; font-size: 13px; font-weight: 700; }
+.cc-doc-upload { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr) 16px; align-items: center; gap: 8px; min-height: 60px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; background: var(--input-bg); cursor: pointer; }
+.cc-doc-upload:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.cc-doc-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cc-doc-upload b { display: block; overflow-wrap: anywhere; font-size: 12px; }
+.cc-doc-upload small { display: block; color: var(--muted); font-size: 10px; }
+.cc-doc-upload svg { width: 16px; height: 16px; }
+.cc-doc-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: var(--primary); background: var(--primary-soft); }
+.cc-save { display: grid; gap: 6px; }
+.cc-save .hint:empty { display: none; }
 .fl.with-otp { position: relative; }
 .fl.with-otp input { padding-right: 98px; }
 .in-otp { position: absolute; right: 6px; bottom: 6px; height: 32px; padding: 0 11px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); font-size: 11.5px; font-weight: 700; white-space: nowrap; transition: transform .15s, background .15s; }
