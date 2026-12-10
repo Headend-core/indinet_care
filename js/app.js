@@ -667,7 +667,7 @@
             <h4 class="sec-h">Quick actions</h4>
             <div class="tiles">
               <button class="tile t3" data-go="customers"><span class="tic">${I.users}</span><b>All Customers</b><small>${OFFICE.counts.customers} in your area</small></button>
-              <button class="tile t4" data-go="report"><span class="tic">${I.chart}</span><b>Reports</b><small>Business summary</small></button>
+              <button class="tile t4" data-go="report"><span class="tic">${I.chart}</span><b>Analytics</b><small>Business summary</small></button>
             </div>
           </div>
           ${navHTML("home")}
@@ -1103,12 +1103,12 @@
           ${fixed ? "" : `<div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}</div>`}
           <div class="search-row">
             <select id="qBy" class="search-by" aria-label="Search by">
-              <option value="all">All</option>
+              <option value="">Select</option>
               <option value="mobile">Mobile</option>
-              <option value="user">Username</option>
+              <option value="ip">IP</option>
               <option value="userId">User ID</option>
             </select>
-            <label class="search">${I.search}<input id="q" type="search" placeholder="Search Mobile / User / ID…" aria-label="Search customers" /></label>
+            <label class="search">${I.search}<input id="q" type="search" placeholder="Select search type first" aria-label="Search customers" disabled /></label>
           </div>
           <div class="scroll"><div class="list" id="list"></div><p class="more-note" id="note"></p></div>
           ${navHTML("")}
@@ -1121,13 +1121,17 @@
         return tab === "active" ? c.status === "active" || c.status === "new" : c.status === tab;
       };
       const matchQuery = (c, t, by) => {
-        if (!t) return true;
+        if (!by || !t) return true;
         if (by === "mobile") return (c.mobile || "").toLowerCase().includes(t);
-        if (by === "user") return (c.user || "").toLowerCase().includes(t);
+        if (by === "ip") return (devOf(c).wanIp || "").toLowerCase().includes(t);
         if (by === "userId") return (c.userId || "").toLowerCase().includes(t);
-        return (c.user || "").toLowerCase().includes(t) || (c.name || "").toLowerCase().includes(t) ||
-          (c.mobile || "").toLowerCase().includes(t) || (c.userId || "").toLowerCase().includes(t) ||
-          (c.lcoCode || "").toLowerCase().includes(t) || (c.lcoName || "").toLowerCase().includes(t);
+        return true;
+      };
+      const syncSearchBox = () => {
+        const by = qBy.value;
+        q.disabled = !by;
+        if (!by) { q.value = ""; q.placeholder = "Select search type first"; }
+        else q.placeholder = `Search by ${by === "mobile" ? "Mobile" : by === "ip" ? "IP" : "User ID"}…`;
       };
       const draw = () => {
         const t = q.value.trim().toLowerCase(), by = qBy.value;
@@ -1153,8 +1157,10 @@
                 </div>
               </div>
               <div class="cust-qacts">
-                <button class="cust-qbtn" data-mac="${c.id}" aria-label="MAC details for ${esc(c.user)}">MAC</button>
-                <button class="cust-qbtn" data-dev="${c.id}" aria-label="Device details for ${esc(c.user)}">${I.router}<span>Device</span></button>
+                <button class="cust-qbtn" data-mac="${c.id}" aria-label="Mac Res for ${esc(c.user)}">Mac Res</button>
+                ${devOf(c).isIndinet
+                  ? `<button class="cust-qbtn" data-dev="${c.id}" aria-label="Device details for ${esc(c.user)}">${I.router}<span>Device</span></button>`
+                  : ""}
               </div>
             </div>`;
           }).join("")
@@ -1172,7 +1178,8 @@
         draw();
       }));
       q.addEventListener("input", draw);
-      qBy.addEventListener("change", draw);
+      qBy.addEventListener("change", () => { syncSearchBox(); draw(); });
+      syncSearchBox();
       bindNav(root, "");
       draw();
       if (state.custNew) {
@@ -1330,8 +1337,26 @@
           </div>
           <div class="card cd-stats">
             <span><small>Activation Date</small><b>${dmy(c.activated)}</b></span>
-            <span><small>LCO</small><b>${esc(c.lcoCode || "LCO1001")} · ${esc(c.lcoName || "Star Cable Network")}</b></span>
+            <span><small>LCO</small><b>${esc(c.lcoCode || "LCO1001")} · ${esc(c.lcoName || "Partner1001")}</b></span>
           </div>
+          ${(() => { const d = devOf(c), sg = rxBand(d.rx, d.on); return `
+          <h4 class="sec-h">Device</h4>
+          <button class="card cd-dev" data-a="device">
+            <span class="tic t1">${I.router}</span>
+            ${d.isIndinet
+              ? `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? `Online · up ${dur(Date.now() - d.bootAt)}` : `Offline · last seen ${ago(d.lastSeen)}`}</small>
+                <small>Signal <b class="sg-${sg[1]}">${sg[0]}</b> · ${d.on ? `${d.rx.toFixed(2)} dBm · ${d.clients.filter((x) => x.on).length} devices connected` : "no live data"}</small></span>`
+              : `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? "Online" : "Offline"} · IP ${esc(d.wanIp)}</small>
+                <small>${esc(d.wanType)} · MAC ${esc(c.mac === "Not bound" ? d.mac : c.mac)}</small></span>`}
+            ${I.chev}
+          </button>`; })()}
+          ${(() => { const uc = D.cases.filter((x) => x.user === c.user); return `
+          <h4 class="sec-h">Case History</h4>
+          <button class="card cd-dev" data-a="caseHistory">
+            <span class="tic t2">${I.ticket}</span>
+            <span class="cd-dev-t"><b>All tickets for this account</b><small>${uc.length} case${uc.length === 1 ? "" : "s"} (Open, WIP, Completed &amp; Closed)</small></span>
+            ${I.chev}
+          </button>`; })()}
           <h4 class="sec-h">Internet Plan</h4>
           <div class="card cd-plan">
             <span class="tic t1">${I.wifi}</span>
@@ -1345,17 +1370,6 @@
             <button data-toast="Calling ${c.mobile} (demo)">${I.phone}<span>Call</span><small>${c.mobile}</small></button>
             <button data-toast="Address: ${esc(c.address)}">${I.pin}<span>Address</span><small>${esc(c.address)}</small></button>
           </div>
-          ${(() => { const d = devOf(c), sg = rxBand(d.rx, d.on); return `
-          <h4 class="sec-h">Device</h4>
-          <button class="card cd-dev" data-a="device">
-            <span class="tic t1">${I.router}</span>
-            ${d.isIndinet
-              ? `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? `Online · up ${dur(Date.now() - d.bootAt)}` : `Offline · last seen ${ago(d.lastSeen)}`}</small>
-                <small>Signal <b class="sg-${sg[1]}">${sg[0]}</b> · ${d.on ? `${d.rx.toFixed(2)} dBm · ${d.clients.filter((x) => x.on).length} devices connected` : "no live data"}</small></span>`
-              : `<span class="cd-dev-t"><b>${esc(d.model)}</b><small><i class="dv-dot ${d.on ? "on" : ""}"></i>${d.on ? "Online" : "Offline"} · IP ${esc(d.wanIp)}</small>
-                <small>${esc(d.wanType)} · MAC ${esc(c.mac === "Not bound" ? d.mac : c.mac)}</small></span>`}
-            ${I.chev}
-          </button>`; })()}
           ${G.map(([h, items]) => `
             <h4 class="sec-h">${h}</h4>
             <div class="card acc-grid">${items.map(([k, ic, l]) => `<button class="acc" data-a="${k}"><span class="acc-ic">${ic}</span><span>${l}</span></button>`).join("")}</div>`).join("")}
@@ -1366,6 +1380,7 @@
         mac: () => openMacSheet(c),
         docs: () => go("custKyc", { id: c.id }),
         device: () => openDeviceView(c),
+        caseHistory: () => go("cases", { tab: "all", q: c.user }),
       };
       $('[data-b="case"]', root).addEventListener("click", () => go("newCase", { user: c.user }));
       draw();
@@ -1396,6 +1411,11 @@
               <div class="term" id="term" hidden></div>
               <div class="ping-sum" id="pSum" hidden></div>
             </div>
+            <button class="card cd-dev dv-st-btn" id="dvSpeed">
+              <span class="tic t1">${I.trend}</span>
+              <span class="cd-dev-t"><b>Router Speed Test</b><small>Test live Ping, Download &amp; Upload speed</small></span>
+              ${I.chev}
+            </button>
             <div class="tabs dv-tabs" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}">${l}</button>`).join("")}</div>
             <div id="dvTab" class="dv-tab"></div>
             <p class="ro-note">${I.lock}View only. Device settings can be changed only by the customer or the NOC, not from this app.</p>
@@ -1421,7 +1441,7 @@
         V("#dvQuick").innerHTML = [
           [I.wifi, "Signal", sg()[0], d.on ? `${d.rx.toFixed(2)} dBm` : "—", sg()[1]],
           [I.users, "Connected", d.clients.filter((x) => x.on).length, "devices", "ok"],
-          [I.trend, "Speed now", d.on ? `${d.down}` : "—", d.on ? `Mbps ↓ · ${d.up} ↑` : "", "ok"],
+          [I.trend, "Optical power", d.on ? `RX ${d.rx.toFixed(2)}` : "—", d.on ? `TX +${d.tx.toFixed(2)} dBm` : "—", sg()[1]],
           [I.temp, "Temperature", d.on ? `${d.temp}°C` : "—", d.on ? (d.temp >= 60 ? "Hot" : "Normal") : "", d.temp >= 60 ? "bad" : "ok"],
         ].map(([ic, l, v, s2, cls]) => `<div class="dq"><span class="dq-l">${ic}${l}</span><b class="sg-${cls}">${v}</b><small>${s2}</small></div>`).join("");
         V("#dvSync").addEventListener("click", refresh);
@@ -1583,7 +1603,118 @@
         pinging = false;
       });
 
+      $("#dvSpeed", root).addEventListener("click", () => go("speedTest", { id: c.id }));
       syncPt(); drawHero(); drawTab();
+      return root;
+    },
+
+    /* ---- Router Speed Test (Ookla-style dark gauge, Ping/Download/Upload + 5-dot ratings) ---- */
+    speedTest({ id } = {}) {
+      const c = findCust(id), d = devOf(c);
+      const ticks = [
+        [0, 135], [5, 168.75], [10, 202.5], [50, 236.25], [100, 270],
+        [250, 303.75], [500, 337.5], [750, 371.25], [1000, 405]
+      ];
+      const tickHtml = ticks.map(([lbl, deg]) => {
+        const rad = (deg * Math.PI) / 180;
+        const x = (120 + 78 * Math.cos(rad)).toFixed(1);
+        const y = (120 + 78 * Math.sin(rad)).toFixed(1);
+        return `<text x="${x}" y="${y}" class="st-tick">${lbl}</text>`;
+      }).join("");
+      const dots = (n = 0) => `<span class="st-dots">${[1, 2, 3, 4, 5].map((i) => `<i${i <= n ? ' class="on"' : ""}></i>`).join("")}</span>`;
+      const root = el(`
+        <section class="app" data-screen="speed-test">
+          ${subHead("Internet Speed Test")}
+          <div class="scroll pad st-body">
+            <div class="st-kpis">
+              <div class="card st-kpi"><small>Ping</small><b id="stPing">—</b><em>ms</em></div>
+              <div class="card st-kpi"><small><i class="st-arr down">↓</i> Download</small><b id="stDown">—</b><em>Mbps</em></div>
+              <div class="card st-kpi"><small><i class="st-arr up">↑</i> Upload</small><b id="stUp">—</b><em>Mbps</em></div>
+            </div>
+            <div class="st-exp">
+              <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 9h18M12 14l4 4M12 14v5"/></svg><small>Browsing</small><span id="stEx1">${dots(0)}</span></div>
+              <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="20" height="10" rx="4"/><path d="M7 12h4M9 10v4M15.5 11.5h.01M17.5 12.5h.01"/></svg><small>Gaming</small><span id="stEx2">${dots(0)}</span></div>
+              <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/></svg><small>Streaming</small><span id="stEx3">${dots(0)}</span></div>
+              <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 17c.8-2.2 2.4-3.2 4.5-3.2s3.7 1 4.5 3.2"/></svg><small>Video calls</small><span id="stEx4">${dots(0)}</span></div>
+            </div>
+            <div class="st-gauge-wrap">
+              <svg class="st-arc-svg" viewBox="0 0 240 240" aria-hidden="true">
+                <defs>
+                  <linearGradient id="stGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#0d5fa6"/><stop offset="55%" stop-color="#127ec2"/><stop offset="100%" stop-color="#00aeee"/>
+                  </linearGradient>
+                </defs>
+                <path class="st-arc-bg" d="M 49.3 190.7 A 100 100 0 1 1 190.7 190.7"/>
+                <path class="st-arc-fg" id="stArcFg" d="M 49.3 190.7 A 100 100 0 1 1 190.7 190.7" stroke-dasharray="471.2" stroke-dashoffset="471.2"/>
+                <circle cx="49.3" cy="190.7" r="6" class="st-end-dot"/>
+                <circle cx="190.7" cy="190.7" r="6" class="st-end-dot"/>
+                ${tickHtml}
+              </svg>
+              <button class="st-go-btn" id="stGo" aria-label="Start Internet Speed Test">
+                <b id="stVal">GO</b>
+                <small id="stUnit"></small>
+              </button>
+            </div>
+            <p class="st-msg" id="stMsg">Tap GO to test the speed of ${esc(d.model)}</p>
+            <div class="card st-srv">
+              <div class="st-srv-col">
+                <span class="st-srv-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 19c1.2-3 3.7-4.5 7-4.5s5.8 1.5 7 4.5"/></svg></span>
+                <div><b>Indinet Broadband</b><small>${d.on ? esc(d.wanIp) : "Offline"}</small></div>
+              </div>
+              <div class="st-srv-col">
+                <span class="st-srv-ico">${I.router}</span>
+                <div><b>Indinet test server</b><small>Kolkata · demo</small></div>
+              </div>
+            </div>
+          </div>
+        </section>`);
+      let running = false;
+      const V = (s) => $(s, root);
+      const setPct = (pct) => {
+        const len = 471.2;
+        V("#stArcFg").setAttribute("stroke-dashoffset", (len * (1 - Math.max(0, Math.min(100, pct)) / 100)).toFixed(1));
+      };
+      V("#stGo").addEventListener("click", async () => {
+        if (running) return;
+        if (!d.on) { toast("Router is offline — speed test unavailable (demo)", "error"); V("#stMsg").textContent = "Router is offline"; return; }
+        running = true;
+        const targetPing = d.latency || 8;
+        const targetDown = Math.max(12, Math.round(d.cap * 0.88));
+        const targetUp = Math.max(8, Math.round(targetDown * 0.72));
+        V("#stPing").textContent = "…"; V("#stDown").textContent = "…"; V("#stUp").textContent = "…";
+        V("#stMsg").textContent = "Testing latency…"; V("#stUnit").textContent = "ms";
+        for (let i = 1; i <= 5; i++) {
+          V("#stVal").textContent = Math.round(targetPing + (5 - i) * 2);
+          setPct(i * 6);
+          await wait(110);
+        }
+        V("#stPing").textContent = targetPing;
+        V("#stMsg").textContent = "Testing download speed…"; V("#stUnit").textContent = "Mbps ↓";
+        for (let i = 1; i <= 10; i++) {
+          const cur = Math.round((targetDown * i) / 10);
+          V("#stVal").textContent = cur;
+          setPct(Math.min(100, (cur / 1000) * 100 + (cur > 0 ? 18 : 0)));
+          await wait(110);
+        }
+        V("#stDown").textContent = targetDown;
+        V("#stMsg").textContent = "Testing upload speed…"; V("#stUnit").textContent = "Mbps ↑";
+        for (let i = 1; i <= 8; i++) {
+          const cur = Math.round((targetUp * i) / 8);
+          V("#stVal").textContent = cur;
+          setPct(Math.min(100, (cur / 1000) * 100 + (cur > 0 ? 14 : 0)));
+          await wait(110);
+        }
+        V("#stUp").textContent = targetUp;
+        V("#stVal").textContent = "GO";
+        V("#stUnit").textContent = "Test again";
+        setPct(Math.min(100, (targetDown / 1000) * 100 + 20));
+        V("#stEx1").innerHTML = dots(5);
+        V("#stEx2").innerHTML = dots(targetPing < 20 ? 5 : 4);
+        V("#stEx3").innerHTML = dots(targetDown >= 30 ? 5 : 4);
+        V("#stEx4").innerHTML = dots(5);
+        V("#stMsg").textContent = `Completed · ${targetDown} Mbps ↓ / ${targetUp} Mbps ↑ (demo)`;
+        running = false;
+      });
       return root;
     },
 
@@ -1614,9 +1745,9 @@
           ${subHead("Subscriber Report", "", esc(OFFICE.name))}
           <div class="scroll pad">
             <div class="kpis">
-              <div class="card kpi"><small>Total customers</small><b>${C.customers}</b></div>
+              <button class="card kpi" data-go="customers"><small>Total customers ›</small><b>${C.customers}</b></button>
               <button class="card kpi" data-renew="7"><small>Expiring in 7 days ›</small><b>${expiring(7).length}</b></button>
-              <div class="card kpi"><small>Open cases</small><b>${openCases}</b></div>
+              <button class="card kpi" data-go="cases"><small>Open cases ›</small><b>${openCases}</b></button>
               <button class="card kpi" data-view="online"><small>Online now ›</small><b>${C.online}</b></button>
             </div>
             <h4 class="sec-h">Customers by status</h4>
@@ -1662,6 +1793,8 @@
       wireRepFilter(root, "cs", csF, drawCs);
       drawSt(); drawCs();
       $$("[data-view]", root).forEach((b) => b.addEventListener("click", () => go("customers", { view: b.dataset.view })));
+      $('[data-go="customers"]', root).addEventListener("click", () => go("customers"));
+      $('[data-go="cases"]', root).addEventListener("click", () => go("cases", { tab: "all" }));
       $("[data-renew]", root).addEventListener("click", () => go("customers", { view: "renewal", days: 7 }));
       return root;
     },
@@ -1813,7 +1946,7 @@
       const TABS = [["active", "Active"], ["inactive", "Inactive"], ["suspended", "Suspended"]];
       const root = el(`
         <section class="app" data-screen="lco-customers">
-          ${subHead(lco.name, `<button class="btn sm ghost lco-rep-btn" id="lcoRep">${I.chart}Report of LCO</button>`, lco.code)}
+          ${subHead(lco.name, `<button class="btn sm ghost lco-rep-btn" id="lcoRep">${I.chart}Trends of LCO</button>`, lco.code)}
           <div class="tabs" role="tablist">
             ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}</button>`).join("")}
           </div>
@@ -1834,7 +1967,7 @@
                 <button class="card cust" data-lc="${c.id}">
                   <div class="cust-top">
                     <i class="dot-st${c.online ? " live" : ""}"></i>
-                    <span class="cust-n"><b>${esc(c.user)}</b><small>${esc(c.title)} ${esc(c.name)}</small><small class="cust-lco">${dl}: <b>${dv}</b></small></span>
+                    <span class="cust-n"><b>${esc(c.user)}</b><small>${esc(c.title)} ${esc(c.name)}</small><small class="cust-lco">Expiry: <b>${dmy(c.expiry)}</b> · ${esc(c.plan)}</small></span>
                     ${statusBadge(c.status)}
                   </div>
                 </button>`;
@@ -1870,13 +2003,13 @@
       return root;
     },
 
-    /* ---- Report of LCO: 6-month + current month clickable graph + PDF Export ---- */
+    /* ---- Trends of LCO: 6-month + current month clickable graph + 1-page PDF Export ---- */
     lcoReport({ code } = {}) {
       const lco = LCO_STATS.find((x) => x.code === code) || LCO_STATS[0];
       let metric = "active", selIdx = lco.history.length - 1;
       const root = el(`
         <section class="app" data-screen="lco-report">
-          ${subHead("Report of LCO", `<button class="btn sm" id="lcoExp">${I.doc}Export PDF</button>`, `${lco.code} · ${lco.name}`)}
+          ${subHead("Trends of LCO", `<button class="btn sm" id="lcoExp">${I.doc}Export PDF</button>`, `${lco.code} · ${lco.name}`)}
           <div class="scroll pad">
             <div class="kpis kpis-3" id="lrKpis"></div>
             <div class="tabs lco-mtabs" role="tablist">
@@ -1926,25 +2059,62 @@
         draw();
       }));
       $("#lcoExp", root).addEventListener("click", () => {
-        const lines = [`LCO Report: ${lco.code} (${lco.name})`, "Month   Active   Inactive   Suspended",
-          ...lco.history.map((h) => `${h.m.padEnd(8)}${String(h.active).padEnd(9)}${String(h.inactive).padEnd(11)}${h.suspended}`)];
-        const pdfText = lines.map((ln, i) => `(${ln.replace(/[()\\]/g, "")}) Tj 0 -16 Td`).join("\n");
-        const stream = `BT /F1 11 Tf 48 760 Td\n${pdfText}\nET`;
-        const pdf = `%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n4 0 obj<< /Length ${stream.length} >>stream\n${stream}\nendstream\nendobj\n5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>endobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000500 00000 n \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n570\n%%EOF`;
+        const clean = (s) => String(s).replace(/[()\\]/g, "");
+        const ops = [];
+        const txt = (x, y, sz, s, bold = false) => ops.push(`BT /${bold ? "F2" : "F1"} ${sz} Tf ${x} ${y} Td (${clean(s)}) Tj ET`);
+        txt(40, 804, 16, `Trends of LCO - ${lco.code} (${lco.name})`, true);
+        txt(40, 788, 9, `${OFFICE.name} · 7-Month Summary & Breakdown`, false);
+        const charts = [
+          ["active", "Active Boxes", [0.07, 0.64, 0.42], 650],
+          ["inactive", "Inactive Boxes", [0.88, 0.54, 0.0], 510],
+          ["suspended", "Suspended Boxes", [0.88, 0.21, 0.29], 370],
+        ];
+        charts.forEach(([key, label, [r, g, b], baseY]) => {
+          txt(40, baseY + 95, 11, label, true);
+          const max = Math.max(1, ...lco.history.map((h) => h[key]));
+          lco.history.forEach((h, idx) => {
+            const x = 48 + idx * 72, val = h[key], bh = Math.max(4, Math.round((val / max) * 72));
+            ops.push(`q 0.93 0.95 0.97 rg ${x} ${baseY} 34 72 re f Q`);
+            ops.push(`q ${r} ${g} ${b} rg ${x} ${baseY} 34 ${bh} re f Q`);
+            txt(x + 11, baseY + bh + 5, 9, String(val), true);
+            txt(x + 8, baseY - 12, 9, h.m, false);
+          });
+        });
+        txt(40, 322, 11, "Monthly Breakdown", true);
+        ops.push("q 0.93 0.95 0.97 rg 40 296 515 18 re f Q");
+        txt(50, 301, 9, "Month", true); txt(175, 301, 9, "Active", true); txt(305, 301, 9, "Inactive", true); txt(435, 301, 9, "Suspended", true);
+        [...lco.history].reverse().forEach((h, ri) => {
+          const y = 278 - ri * 20;
+          ops.push(`q 0.85 0.88 0.92 RG 0.5 w 40 ${y - 4} m 555 ${y - 4} l S Q`);
+          txt(50, y, 9, h.m, true); txt(175, y, 9, String(h.active), false); txt(305, y, 9, String(h.inactive), false); txt(435, y, 9, String(h.suspended), false);
+        });
+        const stream = ops.join("\n");
+        const objs = [
+          "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+          "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+          "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>endobj\n",
+          `4 0 obj<< /Length ${stream.length} >>stream\n${stream}\nendstream\nendobj\n`,
+          "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+          "6 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>endobj\n",
+        ];
+        let pdf = "%PDF-1.4\n", xref = ["0000000000 65535 f \n"];
+        objs.forEach((o) => { xref.push(`${String(pdf.length).padStart(10, "0")} 00000 n \n`); pdf += o; });
+        const startXref = pdf.length;
+        pdf += `xref\n0 ${objs.length + 1}\n${xref.join("")}trailer<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${startXref}\n%%EOF`;
         try {
           const a = document.createElement("a");
           a.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
-          a.download = `${lco.code}_report.pdf`;
-          a.click();
+          a.download = `${lco.code}_trends.pdf`;
+          document.body.appendChild(a); a.click(); a.remove();
         } catch (e) { /* fallback */ }
-        toast(`Exported ${lco.code} report PDF (demo)`, "success");
+        toast(`Exported ${lco.code} 1-page PDF with 3 graphs (demo)`, "success");
       });
       draw();
       return root;
     },
 
     /* ---- KYC tab: All users list (same Search-by filter, missing KYC highlighted in red) ---- */
-    kyc({ q = "", by = "all" } = {}) {
+    kyc({ q = "", by = "" } = {}) {
       const here = stack[stack.length - 1];
       const remember = () => { here.params = { q, by }; };
       const root = el(`
@@ -1952,12 +2122,12 @@
           ${subHead("KYC & Documents")}
           <div class="search-row">
             <select id="kqBy" class="search-by" aria-label="Search by">
-              <option value="all"${by === "all" ? " selected" : ""}>All</option>
+              <option value=""${by === "" ? " selected" : ""}>Select</option>
               <option value="mobile"${by === "mobile" ? " selected" : ""}>Mobile</option>
-              <option value="user"${by === "user" ? " selected" : ""}>Username</option>
+              <option value="ip"${by === "ip" ? " selected" : ""}>IP</option>
               <option value="userId"${by === "userId" ? " selected" : ""}>User ID</option>
             </select>
-            <label class="search">${I.search}<input id="kq" type="search" value="${esc(q)}" placeholder="Search Mobile / User / ID…" aria-label="Search KYC users" /></label>
+            <label class="search">${I.search}<input id="kq" type="search" value="${esc(q)}" placeholder="Select search type first" aria-label="Search KYC users"${by ? "" : " disabled"} /></label>
           </div>
           <div class="scroll"><div class="list" id="kList"></div></div>
           ${navHTML("kyc")}
@@ -1967,13 +2137,17 @@
         return [k.identity, k.address, k.photo, k.others].filter(Boolean).length;
       };
       const matchQuery = (c, qq) => {
-        if (!qq) return true;
+        if (!by || !qq) return true;
         if (by === "mobile") return (c.mobile || "").toLowerCase().includes(qq);
-        if (by === "user") return (c.user || "").toLowerCase().includes(qq);
+        if (by === "ip") return (devOf(c).wanIp || "").toLowerCase().includes(qq);
         if (by === "userId") return (c.userId || "").toLowerCase().includes(qq);
-        return (c.user || "").toLowerCase().includes(qq) || (c.name || "").toLowerCase().includes(qq) ||
-          (c.mobile || "").toLowerCase().includes(qq) || (c.userId || "").toLowerCase().includes(qq) ||
-          (c.lcoCode || "").toLowerCase().includes(qq) || (c.lcoName || "").toLowerCase().includes(qq);
+        return true;
+      };
+      const kInp = $("#kq", root), kSel = $("#kqBy", root);
+      const syncKSearch = () => {
+        kInp.disabled = !by;
+        if (!by) { q = ""; kInp.value = ""; kInp.placeholder = "Select search type first"; }
+        else kInp.placeholder = `Search by ${by === "mobile" ? "Mobile" : by === "ip" ? "IP" : "User ID"}…`;
       };
       const draw = () => {
         remember();
@@ -1994,8 +2168,9 @@
           : `<div class="empty">${I.search}<b>No customer found</b><p>Try another search term.</p></div>`;
         $$("[data-kyc]", $("#kList", root)).forEach((b) => b.addEventListener("click", () => go("custKyc", { id: +b.dataset.kyc })));
       };
-      $("#kq", root).addEventListener("input", (e) => { q = e.target.value; draw(); });
-      $("#kqBy", root).addEventListener("change", (e) => { by = e.target.value; draw(); });
+      kInp.addEventListener("input", (e) => { q = e.target.value; draw(); });
+      kSel.addEventListener("change", (e) => { by = e.target.value; syncKSearch(); draw(); });
+      syncKSearch();
       bindNav(root, "kyc");
       draw();
       return root;

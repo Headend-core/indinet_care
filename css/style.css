@@ -989,15 +989,55 @@ button.card.cust { width: 100%; text-align: left; }
 .search-row .search { flex: 1; margin: 0; min-width: 0; }
 .search-by { height: 44px; padding: 0 10px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 600; flex: none; outline: none; }
 .search-by:focus { border-color: var(--primary); }
-.cust-row { cursor: pointer; width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.cust-left { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.cust-row .cust-top { justify-content: flex-start; gap: 8px; }
-.cust-uname { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 62%; }
-.cust-qacts { display: flex; flex-direction: column; gap: 6px; flex: none; }
-.cust-meta { display: grid; gap: 2px; padding-left: 19px; }
-.cust-meta small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cust-qbtn { height: 26px; min-width: 74px; padding: 0 8px; gap: 5px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; transition: transform .15s, border-color .15s; }
-.cust-qbtn svg { width: 14px; height: 14px; color: var(--primary); }
+.cust-row { cursor: pointer; width: 100%; max-width: 100%; box-sizing: border-box; overflow: hidden; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cust-left { flex: 1 1 0; min-width: 0; overflow: hidden; display: grid; gap: 6px; }
+.cust-row .cust-top { min-width: 0; overflow: hidden; justify-content: flex-start; gap: 6px; }
+.cust-uname { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.cust-qacts { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+.cust-meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-left: 19px; min-width: 0; }
+.cust-meta small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cust-qbtn { height: 26px; min-width: 72px; padding: 0 8px; gap: 5px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; transition: transform .15s, border-color .15s; }
+.cust-qbtn svg { width: 14px; height: 14px; color: var(--primary); flex: none; }
+.search input:disabled { opacity: .55; cursor: not-allowed; }
+.search:has(input:disabled) { background: var(--surface-2); opacity: .75; }
+
+/* Router Speed Test screen (Ookla-style layout in Indinet app theme) */
+.dv-st-btn { margin-bottom: 12px; }
+.st-body { display: grid; gap: 12px; align-content: start; padding-bottom: 20px; }
+.st-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.st-kpi { padding: 12px 6px; text-align: center; display: grid; gap: 3px; }
+.st-kpi small { font-size: 11px; color: var(--muted); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
+.st-arr { font-style: normal; font-weight: 800; font-size: 12px; }
+.st-arr.down { color: var(--sky); }
+.st-arr.up { color: var(--primary); }
+.st-kpi b { font-size: 22px; color: var(--text); line-height: 1.15; }
+.st-kpi em { font-style: normal; font-size: 10.5px; color: var(--muted); }
+.st-exp { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 6px 2px; text-align: center; }
+.st-exp > div { display: grid; justify-items: center; gap: 4px; }
+.st-exp svg { width: 20px; height: 20px; color: var(--primary); }
+.st-exp small { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.st-dots { display: inline-flex; gap: 3px; }
+.st-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--line); transition: background .25s; }
+.st-dots i.on { background: var(--primary); box-shadow: 0 0 6px rgba(18, 126, 194, .45); }
+.st-gauge-wrap { position: relative; width: 240px; height: 230px; margin: 2px auto 0; display: grid; place-items: center; }
+.st-arc-svg { width: 240px; height: 240px; overflow: visible; }
+.st-arc-bg { fill: none; stroke: var(--line); stroke-width: 14; stroke-linecap: round; }
+.st-arc-fg { fill: none; stroke: url(#stGrad); stroke-width: 14; stroke-linecap: round; transition: stroke-dashoffset .12s linear; filter: drop-shadow(0 0 8px rgba(0, 174, 238, .35)); }
+.st-end-dot { fill: var(--primary); filter: drop-shadow(0 0 5px rgba(18, 126, 194, .45)); }
+.st-tick { fill: var(--muted); font-size: 10px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+.st-go-btn { position: absolute; width: 104px; height: 104px; border-radius: 50%; border: none; cursor: pointer; display: grid; place-content: center; text-align: center;
+  background: radial-gradient(circle at 35% 30%, #00aeee, #127ec2 65%, #0d5fa6);
+  box-shadow: 0 12px 28px rgba(18, 126, 194, .38), inset 0 2px 8px rgba(255, 255, 255, .35); transition: transform .18s; }
+.st-go-btn:active { transform: scale(.94); }
+.st-go-btn b { font-size: 22px; font-weight: 800; letter-spacing: .5px; color: #ffffff; line-height: 1.05; }
+.st-go-btn small { font-size: 10px; color: rgba(255, 255, 255, .9); margin-top: 2px; }
+.st-msg { font-size: 12px; color: var(--muted); text-align: center; margin: -4px 0 0; }
+.st-srv { padding: 12px 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.st-srv-col { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.st-srv-ico { width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; flex: none; color: var(--primary); }
+.st-srv-ico svg { width: 15px; height: 15px; }
+.st-srv-col b { display: block; font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-srv-col small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kyc-acts { display: flex; align-items: center; gap: 8px; }
 .kyc-acts .btn { width: auto; min-width: 0; flex: 1; margin: 0; }
 .kyc-acts #kIdView, .kyc-acts #kAdView, .kyc-acts #kPhView, .kyc-acts #kOtView { flex: 0 0 auto; width: auto; padding: 0 14px; }
